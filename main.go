@@ -1,0 +1,389 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+//go:embed all:web/dist
+var webAssets embed.FS
+
+var version = "dev"
+
+type config struct {
+	addr        string
+	dataDir     string
+	secretsDir  string
+	alertEmail  string
+	fromEmail   string
+	environment string
+}
+
+type hostInfo struct {
+	Hostname       string  `json:"hostname"`
+	UptimeSeconds  float64 `json:"uptime_seconds"`
+	Loadavg        string  `json:"loadavg"`
+	MemTotalKB     int64   `json:"mem_total_kb"`
+	MemAvailableKB int64   `json:"mem_available_kb"`
+	MemUsedKB      int64   `json:"mem_used_kb"`
+}
+
+type serviceInfo struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
+}
+
+type metaInfo struct {
+	Version     string `json:"version"`
+	AlertEmail  string `json:"alert_email"`
+	FromEmail   string `json:"from_email"`
+	Environment string `json:"environment"`
+}
+
+type overviewResponse struct {
+	Host        hostInfo      `json:"host"`
+	Services    []serviceInfo `json:"services"`
+	Meta        metaInfo      `json:"meta"`
+	GeneratedAt string        `json:"generated_at"`
+}
+
+type meter struct {
+	Status   string `json:"status,omitempty"`
+	Percent  int    `json:"percent"`
+	ResetsAt string `json:"resetsAt,omitempty"`
+}
+
+type usageResponse struct {
+	Rolling meter `json:"rolling"`
+	Weekly  meter `json:"weekly"`
+	Monthly meter `json:"monthly"`
+}
+
+type openCodeUsage struct {
+	Usage struct {
+		Rolling meter `json:"rolling"`
+		Weekly  meter `json:"weekly"`
+		Monthly meter `json:"monthly"`
+	} `json:"usage"`
+}
+
+func main() {
+	cfg := config{
+		addr:        env("HUB_ADDR", "127.0.0.1:8080"),
+		dataDir:     env("HUB_DATA_DIR", "/var/lib/hub"),
+		secretsDir:  env("HUB_SECRETS_DIR", "/run/secrets"),
+		alertEmail:  env("HUB_ALERT_EMAIL", "lucasab2000@gmail.com"),
+		fromEmail:   env("HUB_FROM_EMAIL", "Ele-a-be Alerts <alerts@ele-a-be.com>"),
+		environment: env("HUB_ENVIRONMENT", "production"),
+	}
+
+	staticFS, err := fs.Sub(webAssets, "web/dist")
+	if err != nil {
+		log.Fatalf("hub: embedded web assets: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":  "ok",
+			"version": version,
+			"time":    time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+	mux.HandleFunc("GET /api/overview", func(w http.ResponseWriter, _ *http.Request) {
+		host, err := readHostInfo()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "unable to read host metrics")
+			return
+		}
+		writeJSON(w, http.StatusOK, overviewResponse{
+			Host: host,
+			Services: []serviceInfo{
+				{ID: "tailscaled", Name: "Tailscale", Active: unitActive("tailscaled")},
+				{ID: "sshd", Name: "OpenSSH", Active: unitActive("sshd")},
+				{ID: "restic-backup.timer", Name: "Restic backups", Active: unitActive("restic-backup.timer")},
+				{ID: "hub", Name: "Hub", Active: true},
+			},
+			Meta: metaInfo{
+				Version:     version,
+				AlertEmail:  cfg.alertEmail,
+				FromEmail:   cfg.fromEmail,
+				Environment: cfg.environment,
+			},
+			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+	mux.HandleFunc("GET /api/usage", func(w http.ResponseWriter, r *http.Request) {
+		handleUsage(w, r, cfg)
+	})
+	mux.HandleFunc("POST /api/email/test", func(w http.ResponseWriter, r *http.Request) {
+		handleEmailTest(w, r, cfg)
+	})
+
+	fileServer := http.FileServer(http.FS(staticFS))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		clean := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if clean == "." || clean == "" {
+			clean = "index.html"
+		}
+		if _, err := staticFS.Open(clean); err != nil {
+			// SPA fallback for client-side routes.
+			fallback := r.Clone(r.Context())
+			fallback.URL.Path = "/"
+			fileServer.ServeHTTP(w, fallback)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Frame-Options", "DENY")
+		if strings.HasPrefix(clean, "assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		fileServer.ServeHTTP(w, r)
+	})
+
+	server := &http.Server{
+		Addr:              cfg.addr,
+		Handler:           logRequests(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      45 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdownCtx)
+	}()
+
+	log.Printf("hub %s listening on %s (env=%s, from=%s)", version, cfg.addr, cfg.environment, cfg.fromEmail)
+	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("hub: %v", err)
+	}
+}
+
+func handleUsage(w http.ResponseWriter, r *http.Request, cfg config) {
+	key, err := readSecret(cfg.secretsDir, "opencode_go_service_key")
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "OpenCode service key is not available")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://opencode.ai/inference/go/v1/usage", nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to build usage request")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("User-Agent", "ele-a-be-hub/"+version)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "OpenCode usage endpoint is unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("OpenCode usage returned HTTP %d", resp.StatusCode))
+		return
+	}
+	var parsed openCodeUsage
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&parsed); err != nil {
+		writeError(w, http.StatusBadGateway, "OpenCode usage response was not valid JSON")
+		return
+	}
+	writeJSON(w, http.StatusOK, usageResponse{
+		Rolling: parsed.Usage.Rolling,
+		Weekly:  parsed.Usage.Weekly,
+		Monthly: parsed.Usage.Monthly,
+	})
+}
+
+func handleEmailTest(w http.ResponseWriter, r *http.Request, cfg config) {
+	var body struct {
+		To string `json:"to"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+	}
+	to := strings.TrimSpace(body.To)
+	if to == "" {
+		to = cfg.alertEmail
+	}
+	if !strings.Contains(to, "@") {
+		writeError(w, http.StatusBadRequest, "invalid recipient")
+		return
+	}
+	key, err := readSecret(cfg.secretsDir, "resend_api_key")
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "Resend key is not available")
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"from":     cfg.fromEmail,
+		"to":       []string{to},
+		"reply_to": cfg.alertEmail,
+		"subject":  "ele-a-be Hub: test notification",
+		"text":     "This is a test notification from the ele-a-be Hub control plane. Email delivery and Tailscale-only access are working.",
+	})
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.resend.com/emails", bytes.NewReader(payload))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to build email request")
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "ele-a-be-hub/"+version)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "Resend is unreachable")
+		return
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("Resend returned HTTP %d", resp.StatusCode))
+		return
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(respBody, &sent)
+	writeJSON(w, http.StatusOK, map[string]any{"id": sent.ID, "to": to})
+}
+
+func readHostInfo() (hostInfo, error) {
+	hostname, _ := os.Hostname()
+	var info hostInfo
+	info.Hostname = hostname
+	if data, err := os.ReadFile("/proc/uptime"); err == nil {
+		fields := strings.Fields(string(data))
+		if len(fields) > 0 {
+			info.UptimeSeconds, _ = strconv.ParseFloat(fields[0], 64)
+		}
+	}
+	if data, err := os.ReadFile("/proc/loadavg"); err == nil {
+		fields := strings.Fields(string(data))
+		if len(fields) >= 3 {
+			info.Loadavg = strings.Join(fields[:3], " ")
+		}
+	}
+	file, err := os.Open("/proc/meminfo")
+	if err != nil {
+		return info, err
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 2 {
+			continue
+		}
+		value, _ := strconv.ParseInt(fields[1], 10, 64)
+		switch fields[0] {
+		case "MemTotal:":
+			info.MemTotalKB = value
+		case "MemAvailable:":
+			info.MemAvailableKB = value
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return info, err
+	}
+	info.MemUsedKB = info.MemTotalKB - info.MemAvailableKB
+	if info.MemUsedKB < 0 {
+		info.MemUsedKB = 0
+	}
+	return info, nil
+}
+
+func unitActive(unit string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() == nil
+}
+
+func readSecret(dir, name string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return "", err
+	}
+	value := strings.TrimSpace(string(data))
+	if value == "" {
+		return "", errors.New("empty secret")
+	}
+	return value, nil
+}
+
+func env(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	r.status = status
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		log.Printf("%s %s %d %s", r.Method, r.URL.Path, rec.status, time.Since(start).Round(time.Millisecond))
+	})
+}

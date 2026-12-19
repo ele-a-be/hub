@@ -1,0 +1,63 @@
+{
+  description = "ele-a-be Hub — private control plane";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      systems = [ "x86_64-linux" ];
+      forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      version = "0.1.0";
+    in
+    {
+      packages = forAll (
+        pkgs:
+        let
+          frontend = pkgs.buildNpmPackage {
+            pname = "hub-web";
+            inherit version;
+            src = ./web;
+            npmDepsHash = pkgs.lib.fakeHash;
+            nativeBuildInputs = [ pkgs.nodejs ];
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out
+              cp -r dist $out/dist
+              runHook postInstall
+            '';
+          };
+          hub = pkgs.buildGoModule {
+            pname = "hub";
+            inherit version;
+            src = ./.;
+            vendorHash = null;
+            ldflags = [
+              "-s"
+              "-w"
+              "-X main.version=${version}"
+            ];
+            preBuild = ''
+              rm -rf web/dist
+              cp -r ${frontend}/dist web/dist
+            '';
+            meta.mainProgram = "hub";
+          };
+        in
+        {
+          default = hub;
+          inherit hub frontend;
+        }
+      );
+
+      devShells = forAll (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.go
+            pkgs.gopls
+            pkgs.nodejs
+          ];
+        };
+      });
+    };
+}
