@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -29,12 +30,16 @@ var webAssets embed.FS
 var version = "dev"
 
 type config struct {
-	addr        string
-	dataDir     string
-	secretsDir  string
-	alertEmail  string
-	fromEmail   string
-	environment string
+	addr            string
+	dataDir         string
+	secretsDir      string
+	alertEmail      string
+	fromEmail       string
+	environment     string
+	origin          string
+	rpID            string
+	userName        string
+	userDisplayName string
 }
 
 type hostInfo struct {
@@ -87,14 +92,29 @@ type openCodeUsage struct {
 }
 
 func main() {
+	origin := env("HUB_ORIGIN", "https://vps1.tail0f9c2d.ts.net")
 	cfg := config{
-		addr:        env("HUB_ADDR", "127.0.0.1:8080"),
-		dataDir:     env("HUB_DATA_DIR", "/var/lib/hub"),
-		secretsDir:  env("HUB_SECRETS_DIR", "/run/secrets"),
-		alertEmail:  env("HUB_ALERT_EMAIL", "lucasab2000@gmail.com"),
-		fromEmail:   env("HUB_FROM_EMAIL", "Ele-a-be Alerts <alerts@ele-a-be.com>"),
-		environment: env("HUB_ENVIRONMENT", "production"),
+		addr:            env("HUB_ADDR", "127.0.0.1:8080"),
+		dataDir:         env("HUB_DATA_DIR", "/var/lib/hub"),
+		secretsDir:      env("HUB_SECRETS_DIR", "/run/secrets"),
+		alertEmail:      env("HUB_ALERT_EMAIL", "lucasab2000@gmail.com"),
+		fromEmail:       env("HUB_FROM_EMAIL", "Ele-a-be Alerts <alerts@ele-a-be.com>"),
+		environment:     env("HUB_ENVIRONMENT", "production"),
+		origin:          strings.TrimRight(origin, "/"),
+		rpID:            env("HUB_RPID", rpIDFromOrigin(origin)),
+		userName:        env("HUB_USER_NAME", "lucas"),
+		userDisplayName: env("HUB_USER_DISPLAY_NAME", "Lucas"),
 	}
+
+	store, err := newStore(cfg.dataDir)
+	if err != nil {
+		log.Fatalf("hub: state store: %v", err)
+	}
+	auth, err := newAuthService(store, cfg)
+	if err != nil {
+		log.Fatalf("hub: auth service: %v", err)
+	}
+	pushes := &pushService{store: store, cfg: cfg}
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -109,7 +129,9 @@ func main() {
 			"time":    time.Now().UTC().Format(time.RFC3339),
 		})
 	})
-	mux.HandleFunc("GET /api/overview", func(w http.ResponseWriter, _ *http.Request) {
+	auth.registerRoutes(mux)
+	pushes.registerRoutes(mux, auth)
+	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "unable to read host metrics")
@@ -131,13 +153,13 @@ func main() {
 			},
 			GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		})
-	})
-	mux.HandleFunc("GET /api/usage", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("GET /api/usage", auth.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		handleUsage(w, r, cfg)
-	})
-	mux.HandleFunc("POST /api/email/test", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("POST /api/email/test", auth.RequireAuth(func(w http.ResponseWriter, r *http.Request) {
 		handleEmailTest(w, r, cfg)
-	})
+	}))
 
 	fileServer := http.FileServer(http.FS(staticFS))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -356,6 +378,14 @@ func env(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func rpIDFromOrigin(origin string) string {
+	parsed, err := url.Parse(origin)
+	if err == nil && parsed.Hostname() != "" {
+		return parsed.Hostname()
+	}
+	return "localhost"
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
