@@ -4,17 +4,30 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.1.0)
+## Current slice (v0.2.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
-- `/api/overview`: host memory/uptime/load, service states, metadata.
+- **Passkey auth** (WebAuthn, go-webauthn): first-run passkey registration,
+  passkey login, signed HttpOnly session cookies (30 days, hashed server-side),
+  step-up window (10 min) and one-time pairing codes so a second device can
+  register its own passkey.
+- **Web Push** (VAPID, webpush-go): per-device subscriptions, test push,
+  service-worker `push`/`notificationclick` handlers. VAPID keys live in
+  `/var/lib/hub/state.json` (0600).
+- `/api/overview`: host memory/uptime/load and service states (auth required).
 - `/api/usage`: OpenCode Go shared allowance meters (reads
   `/run/secrets/opencode_go_service_key`).
 - `POST /api/email/test`: sends a test message through Resend from
   `alerts@ele-a-be.com` (reads `/run/secrets/resend_api_key`).
-- PWA manifest + offline shell service worker.
-- Tailnet-only exposure through `tailscale serve` on `vps1`; passkey auth,
-  Web Push, previews, agents and the OKF knowledge base follow in later slices.
+- PWA manifest + PNG icons + offline shell service worker.
+- Tailnet-only exposure through `tailscale serve` on `vps1`; previews, agents
+  and the OKF knowledge base follow in later slices.
+
+Security notes: `/api/health` and the auth begin/status endpoints are public
+inside the tailnet; everything else requires a passkey session. Pairing codes
+are single-use, expire after 10 minutes and require a fresh passkey step-up to
+mint. Sessions are revoked on logout; credentials and sessions are persisted
+in `/var/lib/hub/state.json` (mode 0600, owned by `hub`).
 
 ## Development
 
