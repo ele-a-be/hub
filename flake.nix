@@ -31,7 +31,7 @@
             pname = "hub";
             inherit version;
             src = ./.;
-            vendorHash = pkgs.lib.fakeHash;
+            vendorHash = "sha256-CSiHGPutwlt8fOAgboY402e6r8Uqk7NEqEHpUB0M2po=";
             ldflags = [
               "-s"
               "-w"
