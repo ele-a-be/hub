@@ -78,10 +78,10 @@
     <div>
       <div class="flex flex-wrap items-center gap-2">
         <h2 class="text-sm font-medium text-white">Previews &amp; deployments</h2>
-        <span class="rounded-full border border-violet-400/20 bg-violet-400/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">Public · basic auth</span>
+        <span class="rounded-full border border-violet-400/20 bg-violet-400/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">Public · previews basic auth</span>
       </div>
       <p class="mt-1 text-xs leading-5 text-zinc-500">
-        Every push publishes an immutable container image and asks the Hub to run it on a local port. Caddy terminates TLS with on-demand certificates; the Hub proxies the host and enforces the preview credentials.
+        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails.
       </p>
     </div>
     <span class="text-[11px] text-zinc-600">{deployments.length} active record{deployments.length === 1 ? '' : 's'}</span>
@@ -110,6 +110,9 @@
                     <span class={`h-1.5 w-1.5 rounded-full ${deployment.status === 'running' ? 'bg-emerald-400' : deployment.status === 'failed' ? 'bg-rose-400' : 'bg-amber-300'}`}></span>
                     {deployment.status}
                   </span>
+                  <span class={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${deployment.kind === 'production' ? 'border-violet-400/25 bg-violet-400/10 text-violet-300' : 'border-white/10 bg-white/5 text-zinc-400'}`}>
+                    {deployment.kind === 'production' ? 'production' : 'preview'}
+                  </span>
                   <span class="font-mono text-[10px] text-zinc-600">{deployment.repo}{deployment.sha ? `@${deployment.sha.slice(0, 7)}` : ''}</span>
                 </div>
                 <p class="mt-2 truncate font-mono text-xs text-zinc-200">{deployment.host}</p>
@@ -135,11 +138,11 @@
                   rel="noreferrer"
                   class="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-zinc-200"
                 >
-                  Open preview ↗
+                  {deployment.kind === 'production' ? 'Open app ↗' : 'Open preview ↗'}
                 </a>
                 <span class="text-[10px] text-zinc-600">port {deployment.port} · {formatTime(deployment.created_at)}</span>
               </div>
-              {#if deployment.preview_password}
+              {#if deployment.kind === 'preview' && deployment.preview_password}
                 <div class="mt-3 rounded-lg border border-white/6 bg-white/[0.02] px-3 py-2 font-mono text-[11px] text-zinc-400">
                   basic auth: <span class="text-zinc-200">{deployment.preview_user}</span> / <span class="text-zinc-200">{deployment.preview_password}</span>
                 </div>

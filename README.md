@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.5.0)
+## Current slice (v0.6.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Production deployments**: `POST /api/deployments/production` on the deploy
+  listener (same Bearer token) targets `<repo>.apps.ele-a-be.com` and uses a
+  blue/green replacement: the new container starts on a fresh port while the
+  old one keeps serving; after `/healthz` passes, the record/port switch and
+  the old container is removed; on any failure the new container is removed
+  and the old record/container remain serving (automatic rollback). Production
+  hosts bypass preview Basic auth in the proxy.
 - **Previews & deployments**: authenticated deploy API on
   `HUB_DEPLOY_ADDR` (`POST /api/deployments/preview`, Bearer token from
   `HUB_DEPLOY_TOKEN_FILE`) pulls a pinned `ghcr.io` image, starts a Docker

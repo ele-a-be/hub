@@ -43,6 +43,7 @@ func (d *DeployManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 func (d *DeployManager) deployHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/deployments/preview", d.handleDeployPreview)
+	mux.HandleFunc("POST /api/deployments/production", d.handleDeployProduction)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -160,28 +161,31 @@ func (d *DeployManager) deployToken() (string, error) {
 	return token, nil
 }
 
-func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Request) {
+type deployRequest struct {
+	Repo  string `json:"repo"`
+	Ref   string `json:"ref"`
+	SHA   string `json:"sha"`
+	Image string `json:"image"`
+}
+
+func (d *DeployManager) authorized(r *http.Request) bool {
 	expected, err := d.deployToken()
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
-		return
+		return false
 	}
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	const prefix = "Bearer "
-	if !strings.HasPrefix(header, prefix) ||
-		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(header, prefix))), []byte(expected)) != 1 {
-		writeError(w, http.StatusUnauthorized, "invalid deploy token")
-		return
+	if !strings.HasPrefix(header, prefix) {
+		return false
 	}
-	var req struct {
-		Repo  string `json:"repo"`
-		Ref   string `json:"ref"`
-		SHA   string `json:"sha"`
-		Image string `json:"image"`
-	}
+	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(header, prefix))), []byte(expected)) == 1
+}
+
+func decodeDeployRequest(w http.ResponseWriter, r *http.Request) (deployRequest, bool) {
+	var req deployRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid deployment payload")
-		return
+		return req, false
 	}
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Ref = strings.TrimSpace(req.Ref)
@@ -189,10 +193,26 @@ func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Reque
 	req.Image = strings.TrimSpace(req.Image)
 	if !repoPattern.MatchString(req.Repo) {
 		writeError(w, http.StatusBadRequest, "repo must look like owner/name")
-		return
+		return req, false
 	}
 	if !ghcrImagePattern.MatchString(req.Image) {
 		writeError(w, http.StatusBadRequest, "image must be a pinned ghcr.io owner/name reference")
+		return req, false
+	}
+	return req, true
+}
+
+func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Request) {
+	if _, err := d.deployToken(); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
+		return
+	}
+	if !d.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+		return
+	}
+	req, ok := decodeDeployRequest(w, r)
+	if !ok {
 		return
 	}
 	record, err := d.deployPreview(context.Background(), req.Repo, req.Ref, req.SHA, req.Image)
@@ -211,8 +231,212 @@ func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Reque
 			"host":   record.Host,
 			"url":    "https://" + record.Host,
 			"status": record.Status,
+			"kind":   record.Kind,
 		},
 	})
+}
+
+func (d *DeployManager) handleDeployProduction(w http.ResponseWriter, r *http.Request) {
+	if _, err := d.deployToken(); err != nil {
+		writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
+		return
+	}
+	if !d.authorized(r) {
+		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+		return
+	}
+	req, ok := decodeDeployRequest(w, r)
+	if !ok {
+		return
+	}
+	record, err := d.deployProduction(context.Background(), req.Repo, req.Ref, req.SHA, req.Image)
+	if err != nil {
+		log.Printf("deploy: production %s failed: %v", req.Repo, err)
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":      "deployment failed",
+			"deployment": map[string]any{"id": record.ID, "host": record.Host, "status": record.Status, "error": record.Error},
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"deployment": map[string]any{
+			"id":     record.ID,
+			"repo":   record.Repo,
+			"host":   record.Host,
+			"url":    "https://" + record.Host,
+			"status": record.Status,
+			"kind":   record.Kind,
+		},
+	})
+}
+
+func productionLabel(repo string) string {
+	name := repo
+	if index := strings.LastIndex(repo, "/"); index >= 0 {
+		name = repo[index+1:]
+	}
+	label := strings.ToLower(name)
+	label = labelPattern.ReplaceAllString(label, "-")
+	label = strings.Trim(label, "-")
+	if len(label) > 60 {
+		label = strings.Trim(label[:60], "-")
+	}
+	if label == "" {
+		label = "app"
+	}
+	return label
+}
+
+func allocatePort(deployments []DeploymentRecord) int {
+	used := map[int]bool{}
+	for _, deployment := range deployments {
+		used[deployment.Port] = true
+	}
+	for candidate := 10000; candidate < 19999; candidate++ {
+		if !used[candidate] {
+			return candidate
+		}
+	}
+	return 0
+}
+
+// deployProduction replaces the current production container for a repo using
+// a blue/green flow: a new container starts on a fresh local port while the
+// old one keeps serving; only after the new one passes /healthz are traffic
+// and the persisted record switched, then the old container is removed. If
+// anything fails, the old container and record remain serving.
+func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha, image string) (DeploymentRecord, error) {
+	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
+	defer cancel()
+	host := productionLabel(repo) + "." + d.cfg.appsDomain
+	deployments := d.store.ListDeployments()
+	var existing *DeploymentRecord
+	for i := range deployments {
+		if deployments[i].Host == host {
+			copy := deployments[i]
+			existing = &copy
+			break
+		}
+	}
+	port := allocatePort(deployments)
+	if port == 0 {
+		return DeploymentRecord{}, fmt.Errorf("no free production ports")
+	}
+	now := time.Now().UTC()
+	var record DeploymentRecord
+	if existing != nil {
+		record = *existing
+		record.Image = image
+		record.Ref = truncate(ref, 120)
+		record.SHA = truncate(sha, 64)
+		record.Kind = "production"
+		record.Container = "ea-" + record.ID + "-" + randomToken(4)
+		record.Port = port
+		record.PreviewUser = ""
+		record.PreviewPassword = ""
+		record.Status = "deploying"
+		record.Error = ""
+		updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+			r.Image = record.Image
+			r.Ref = record.Ref
+			r.SHA = record.SHA
+			r.Kind = record.Kind
+			r.Container = record.Container
+			r.Port = record.Port
+			r.PreviewUser = ""
+			r.PreviewPassword = ""
+			r.Status = "deploying"
+			r.Error = ""
+			return nil
+		})
+		if err != nil {
+			return record, err
+		}
+		record = updated
+	} else {
+		id := "dep_" + randomToken(9)
+		record = DeploymentRecord{
+			ID:        id,
+			Repo:      repo,
+			Ref:       truncate(ref, 120),
+			SHA:       truncate(sha, 64),
+			Image:     image,
+			Container: "ea-" + id + "-" + randomToken(4),
+			Host:      host,
+			Port:      port,
+			Kind:      "production",
+			Status:    "deploying",
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		if err := d.store.CreateDeployment(record); err != nil {
+			return record, err
+		}
+	}
+
+	newContainer := record.Container
+	rollback := func(cause error) (DeploymentRecord, error) {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		_, _ = d.docker(cleanupCtx, "rm", "-f", newContainer)
+		if existing != nil && existing.Status == "running" {
+			restored, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+				*r = *existing
+				r.Error = ""
+				return nil
+			})
+			if err == nil {
+				record = restored
+			}
+			return record, fmt.Errorf("%w (rolled back to %s)", cause, truncate(existing.Image, 120))
+		}
+		updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+			r.Status = "failed"
+			r.Error = truncate(cause.Error(), 1000)
+			return nil
+		})
+		if err == nil {
+			record = updated
+		}
+		return record, cause
+	}
+
+	if _, err := d.docker(ctx, "pull", image); err != nil {
+		return rollback(fmt.Errorf("pull image: %w", err))
+	}
+	if _, err := d.docker(ctx,
+		"run", "-d",
+		"--name", newContainer,
+		"--restart", "unless-stopped",
+		"--memory", "192m",
+		"--memory-swap", "256m",
+		"--cpus", "0.5",
+		"-p", fmt.Sprintf("127.0.0.1:%d:8080", port),
+		"-e", "PORT=8080",
+		"-e", "APP_ENV=production",
+		image,
+	); err != nil {
+		return rollback(fmt.Errorf("start container: %w", err))
+	}
+	if err := waitHealthy(ctx, port); err != nil {
+		return rollback(fmt.Errorf("health check: %w", err))
+	}
+
+	updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+		r.Status = "running"
+		r.Error = ""
+		return nil
+	})
+	if err != nil {
+		return rollback(err)
+	}
+	if existing != nil && existing.Container != "" && existing.Container != newContainer {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cleanupCancel()
+		_, _ = d.docker(cleanupCtx, "rm", "-f", existing.Container)
+	}
+	log.Printf("deploy: production %s running at https://%s (port %d, image %s)", updated.ID, updated.Host, updated.Port, updated.Image)
+	return updated, nil
 }
 
 func previewLabel(repo, sha, ref string) string {
