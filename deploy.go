@@ -31,6 +31,7 @@ type DeployManager struct {
 	// Test seams; nil means the real Docker CLI and HTTP health probe.
 	runDocker   func(ctx context.Context, args ...string) (string, error)
 	healthCheck func(ctx context.Context, port int) error
+	notify      func(ctx context.Context, title, body, tag string)
 }
 
 var (
@@ -45,6 +46,7 @@ func newDeployManager(store *Store, cfg config) *DeployManager {
 
 func (d *DeployManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 	mux.HandleFunc("GET /internal/caddy/ask", d.handleCaddyAsk)
+	mux.HandleFunc("GET /api/apps", auth.RequireAuth(d.handleListApps))
 	mux.HandleFunc("GET /api/deployments", auth.RequireAuth(d.handleListDeployments))
 	mux.HandleFunc("DELETE /api/deployments/{id}", auth.RequireAuth(d.handleDeleteDeployment))
 	mux.HandleFunc("POST /api/deployments/{id}/rollback", auth.RequireAuth(d.handleRollbackDeployment))
@@ -170,6 +172,77 @@ func (d *DeployManager) handleCaddyAsk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.Error(w, "unknown host", http.StatusForbidden)
+}
+
+type appSummary struct {
+	Repo          string               `json:"repo"`
+	Name          string               `json:"name"`
+	Host          string               `json:"host"`
+	URL           string               `json:"url"`
+	Status        string               `json:"status"`
+	Health        string               `json:"health,omitempty"`
+	HealthError   string               `json:"health_error,omitempty"`
+	SHA           string               `json:"sha,omitempty"`
+	Ref           string               `json:"ref,omitempty"`
+	Image         string               `json:"image"`
+	Port          int                  `json:"port"`
+	RevisionCount int                  `json:"revision_count"`
+	Revisions     []DeploymentRevision `json:"revisions,omitempty"`
+	Previous      *DeploymentRevision  `json:"previous,omitempty"`
+	PreviewCount  int                  `json:"preview_count"`
+	DeployedAt    time.Time            `json:"deployed_at"`
+	UpdatedAt     time.Time            `json:"updated_at"`
+}
+
+func (d *DeployManager) handleListApps(w http.ResponseWriter, _ *http.Request) {
+	deployments := d.store.ListDeployments()
+	previews := map[string]int{}
+	for _, deployment := range deployments {
+		if deployment.Kind == "preview" && deployment.Status == "running" {
+			previews[deployment.Repo]++
+		}
+	}
+	apps := make([]appSummary, 0)
+	for _, deployment := range deployments {
+		if deployment.Kind != "production" {
+			continue
+		}
+		history := productionHistory(deployment)
+		var previous *DeploymentRevision
+		if target, ok := rollbackTarget(deployment); ok {
+			copy := target
+			previous = &copy
+		}
+		deployedAt := deployment.UpdatedAt
+		if len(history) > 0 {
+			deployedAt = history[len(history)-1].DeployedAt
+		}
+		name := deployment.Repo
+		if index := strings.LastIndex(name, "/"); index >= 0 {
+			name = name[index+1:]
+		}
+		apps = append(apps, appSummary{
+			Repo:          deployment.Repo,
+			Name:          name,
+			Host:          deployment.Host,
+			URL:           "https://" + deployment.Host,
+			Status:        deployment.Status,
+			Health:        deployment.Health,
+			HealthError:   deployment.HealthError,
+			SHA:           deployment.SHA,
+			Ref:           deployment.Ref,
+			Image:         deployment.Image,
+			Port:          deployment.Port,
+			RevisionCount: len(history),
+			Revisions:     history,
+			Previous:      previous,
+			PreviewCount:  previews[deployment.Repo],
+			DeployedAt:    deployedAt,
+			UpdatedAt:     deployment.UpdatedAt,
+		})
+	}
+	sort.SliceStable(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
+	writeJSON(w, http.StatusOK, map[string]any{"apps": apps})
 }
 
 func (d *DeployManager) handleListDeployments(w http.ResponseWriter, _ *http.Request) {
@@ -529,6 +602,9 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 			// transient copy carrying the rollback error for the API caller.
 			failed := *existing
 			failed.Error = truncate(fmt.Sprintf("%v (rolled back; previous version remains active)", cause), 1000)
+			d.notifyProduction("Deploy failed: "+host,
+				fmt.Sprintf("%s could not be updated to %s: %v. Previous version remains active.", host, revisionLabel(truncate(sha, 64), image), cause),
+				"deploy-"+id)
 			return failed, fmt.Errorf("%w (rolled back to %s)", cause, truncate(existing.Image, 120))
 		}
 		updated, err := d.store.UpdateDeployment(id, func(r *DeploymentRecord) error {
@@ -539,6 +615,9 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 		if err == nil {
 			record = updated
 		}
+		d.notifyProduction("Deploy failed: "+host,
+			fmt.Sprintf("%s failed to deploy %s: %v.", host, revisionLabel(truncate(sha, 64), image), cause),
+			"deploy-"+id)
 		return record, cause
 	}
 
@@ -609,7 +688,32 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 		_, _ = d.docker(cleanupCtx, "rm", "-f", existing.Container)
 	}
 	log.Printf("deploy: production %s running at https://%s (port %d, image %s)", updated.ID, updated.Host, updated.Port, updated.Image)
+	d.notifyProduction("Deployed: "+updated.Host,
+		fmt.Sprintf("%s is live on port %d (%s).", updated.Host, updated.Port, revisionLabel(updated.SHA, updated.Image)),
+		"deploy-"+updated.ID)
 	return updated, nil
+}
+
+func revisionLabel(sha, image string) string {
+	if sha = strings.TrimSpace(sha); sha != "" {
+		if len(sha) > 7 {
+			return sha[:7]
+		}
+		return sha
+	}
+	if index := strings.LastIndex(image, ":"); index >= 0 && index+1 < len(image) {
+		return image[index+1:]
+	}
+	return image
+}
+
+func (d *DeployManager) notifyProduction(title, body, tag string) {
+	if d.notify == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	d.notify(ctx, title, body, tag)
 }
 
 func previewLabel(repo, sha, ref string) string {

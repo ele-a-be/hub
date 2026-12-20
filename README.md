@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.11.0)
+## Current slice (v0.12.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Apps registry panel + deploy notifications**: `GET /api/apps` returns one
+  summary per production app (repo/name, URL, status, health, current
+  SHA/ref/image, last 10 revisions, rollback target, preview count, ports and
+  timestamps), rendered as an **Apps** panel above deployments. Production
+  deploys also send Web Push + Resend email notifications on success
+  (`Deployed: <host>`) and failure (`Deploy failed: <host>`, including
+  rollback/previous-version state) using the shared alert channel.
 - **Production revision history and explicit rollback**: successful
   production deploys keep the last 10 distinct revisions (`revisions` on the
   deployment record; legacy records are seeded with their active image on the

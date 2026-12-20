@@ -150,6 +150,7 @@ func main() {
 	kb := newKnowledgeBase(cfg.knowledgeDir)
 	deploys := newDeployManager(store, cfg)
 	health := newHealthMonitor(store, pushes, cfg)
+	deploys.notify = health.sendAlert
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import AuthScreen from './lib/AuthScreen.svelte';
   import TasksPanel from './lib/TasksPanel.svelte';
+  import AppsPanel from './lib/AppsPanel.svelte';
   import DeploymentsPanel from './lib/DeploymentsPanel.svelte';
   import KnowledgePanel from './lib/KnowledgePanel.svelte';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './lib/webauthn';
@@ -577,6 +578,8 @@
           </div>
         </article>
       </section>
+
+      <AppsPanel />
 
       <DeploymentsPanel />
 
