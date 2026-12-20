@@ -4,9 +4,15 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.3.0)
+## Current slice (v0.4.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Knowledge base (OKF v0.3)**: reads the bundle at `HUB_KNOWLEDGE_DIR`
+  (default `/var/lib/knowledge`, synced from the private `ele-a-be/knowledge`
+  repo), indexes concepts in memory, exposes `GET /api/kb/search` (weighted
+  title/description/tags/body search, type filter) and
+  `GET /api/kb/concepts/{id}` (sandboxed to the bundle). UI: **Knowledge base**
+  panel with search, type chips, concept cards and sanitized Markdown view.
 - **Workers + agent tasks**: one registered worker (`tower-worker` OpenCode
   2.5.1 server, Basic auth password from
   `/run/secrets/tower_worker_opencode_password`), health checks via

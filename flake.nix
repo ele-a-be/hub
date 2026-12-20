@@ -8,7 +8,7 @@
     let
       systems = [ "x86_64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0.3.0";
+      version = "0.4.0";
     in
     {
       packages = forAll (
@@ -18,7 +18,7 @@
             pname = "hub-web";
             inherit version;
             src = ./web;
-            npmDepsHash = "sha256-+5Zba9dIzI1rFkje08yxMt+FUk9fs+KXIvpWQYZx9oI=";
+            npmDepsHash = pkgs.lib.fakeHash;
             nativeBuildInputs = [ pkgs.nodejs ];
             installPhase = ''
               runHook preInstall

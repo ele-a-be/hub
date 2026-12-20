@@ -43,6 +43,7 @@ type config struct {
 
 	workerTowerURL          string
 	workerTowerPasswordFile string
+	knowledgeDir            string
 }
 
 type hostInfo struct {
@@ -110,6 +111,7 @@ func main() {
 
 		workerTowerURL:          env("HUB_WORKER_TOWER_URL", "http://100.82.145.15:4096"),
 		workerTowerPasswordFile: env("HUB_WORKER_TOWER_PASSWORD_FILE", "/run/secrets/tower_worker_opencode_password"),
+		knowledgeDir:            env("HUB_KNOWLEDGE_DIR", "/var/lib/knowledge"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -125,6 +127,7 @@ func main() {
 		{ID: "tower-worker", Name: "Tower worker", Kind: "heavy", URL: cfg.workerTowerURL, PasswordFile: cfg.workerTowerPasswordFile},
 	})
 	tasks := newTaskManager(store, workers, pushes, cfg)
+	kb := newKnowledgeBase(cfg.knowledgeDir)
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -142,6 +145,7 @@ func main() {
 	auth.registerRoutes(mux)
 	pushes.registerRoutes(mux, auth)
 	tasks.registerRoutes(mux, auth)
+	kb.registerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
 		if err != nil {
