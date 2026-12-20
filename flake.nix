@@ -50,6 +50,10 @@
         }
       );
 
+      checks = forAll (pkgs: {
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      });
+
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = [
