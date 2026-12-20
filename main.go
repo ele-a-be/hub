@@ -41,19 +41,25 @@ type config struct {
 	userName        string
 	userDisplayName string
 
-	workerTowerURL          string
-	workerTowerPasswordFile string
-	knowledgeDir            string
-	proxyAddr               string
-	deployAddr              string
-	deployTokenFile         string
-	previewDomain           string
-	appsDomain              string
-	previewTTLHours         int
-	cleanupIntervalSeconds  int
-	kbMcpTokenFile          string
-	healthIntervalSeconds   int
-	healthFailureThreshold  int
+	workerTowerURL            string
+	workerTowerPasswordFile   string
+	workerLocalURL            string
+	workerLocalPasswordFile   string
+	workerLocalMinAvailableMB int
+	workerLocalMaxLoad        float64
+	workerLaptopURL           string
+	workerLaptopPasswordFile  string
+	knowledgeDir              string
+	proxyAddr                 string
+	deployAddr                string
+	deployTokenFile           string
+	previewDomain             string
+	appsDomain                string
+	previewTTLHours           int
+	cleanupIntervalSeconds    int
+	kbMcpTokenFile            string
+	healthIntervalSeconds     int
+	healthFailureThreshold    int
 }
 
 type hostInfo struct {
@@ -119,19 +125,25 @@ func main() {
 		userName:        env("HUB_USER_NAME", "lucas"),
 		userDisplayName: env("HUB_USER_DISPLAY_NAME", "Lucas"),
 
-		workerTowerURL:          env("HUB_WORKER_TOWER_URL", "http://100.82.145.15:4096"),
-		workerTowerPasswordFile: env("HUB_WORKER_TOWER_PASSWORD_FILE", "/run/secrets/tower_worker_opencode_password"),
-		knowledgeDir:            env("HUB_KNOWLEDGE_DIR", "/var/lib/knowledge/repo"),
-		proxyAddr:               env("HUB_PROXY_ADDR", "127.0.0.1:8081"),
-		deployAddr:              env("HUB_DEPLOY_ADDR", "127.0.0.1:8082"),
-		deployTokenFile:         env("HUB_DEPLOY_TOKEN_FILE", "/run/secrets/hub_deploy_token"),
-		previewDomain:           env("HUB_PREVIEW_DOMAIN", "preview.ele-a-be.com"),
-		appsDomain:              env("HUB_APPS_DOMAIN", "apps.ele-a-be.com"),
-		previewTTLHours:         envInt("HUB_PREVIEW_TTL_HOURS", 72),
-		cleanupIntervalSeconds:  envInt("HUB_CLEANUP_INTERVAL_SECONDS", 600),
-		kbMcpTokenFile:          env("HUB_KB_MCP_TOKEN_FILE", "/run/secrets/kb_mcp_token"),
-		healthIntervalSeconds:   envInt("HUB_HEALTH_INTERVAL_SECONDS", 60),
-		healthFailureThreshold:  envInt("HUB_HEALTH_FAILURE_THRESHOLD", 2),
+		workerTowerURL:            env("HUB_WORKER_TOWER_URL", "http://100.82.145.15:4096"),
+		workerTowerPasswordFile:   env("HUB_WORKER_TOWER_PASSWORD_FILE", "/run/secrets/tower_worker_opencode_password"),
+		workerLocalURL:            env("HUB_WORKER_LOCAL_URL", "http://127.0.0.1:4097"),
+		workerLocalPasswordFile:   env("HUB_WORKER_LOCAL_PASSWORD_FILE", "/run/secrets/vps_worker_opencode_password"),
+		workerLocalMinAvailableMB: envInt("HUB_LOCAL_WORKER_MIN_AVAILABLE_MB", 700),
+		workerLocalMaxLoad:        envFloat("HUB_LOCAL_WORKER_MAX_LOAD", 1.5),
+		workerLaptopURL:           env("HUB_WORKER_LAPTOP_URL", "http://100.121.197.118:4098"),
+		workerLaptopPasswordFile:  env("HUB_WORKER_LAPTOP_PASSWORD_FILE", "/run/secrets/laptop_worker_opencode_password"),
+		knowledgeDir:              env("HUB_KNOWLEDGE_DIR", "/var/lib/knowledge/repo"),
+		proxyAddr:                 env("HUB_PROXY_ADDR", "127.0.0.1:8081"),
+		deployAddr:                env("HUB_DEPLOY_ADDR", "127.0.0.1:8082"),
+		deployTokenFile:           env("HUB_DEPLOY_TOKEN_FILE", "/run/secrets/hub_deploy_token"),
+		previewDomain:             env("HUB_PREVIEW_DOMAIN", "preview.ele-a-be.com"),
+		appsDomain:                env("HUB_APPS_DOMAIN", "apps.ele-a-be.com"),
+		previewTTLHours:           envInt("HUB_PREVIEW_TTL_HOURS", 72),
+		cleanupIntervalSeconds:    envInt("HUB_CLEANUP_INTERVAL_SECONDS", 600),
+		kbMcpTokenFile:            env("HUB_KB_MCP_TOKEN_FILE", "/run/secrets/kb_mcp_token"),
+		healthIntervalSeconds:     envInt("HUB_HEALTH_INTERVAL_SECONDS", 60),
+		healthFailureThreshold:    envInt("HUB_HEALTH_FAILURE_THRESHOLD", 2),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -144,7 +156,17 @@ func main() {
 	}
 	pushes := &pushService{store: store, cfg: cfg}
 	workers := newWorkerManager([]workerConfig{
+		{
+			ID:             "vps-local",
+			Name:           "VPS light worker",
+			Kind:           "light",
+			URL:            cfg.workerLocalURL,
+			PasswordFile:   cfg.workerLocalPasswordFile,
+			MinAvailableMB: cfg.workerLocalMinAvailableMB,
+			MaxLoad:        cfg.workerLocalMaxLoad,
+		},
 		{ID: "tower-worker", Name: "Tower worker", Kind: "heavy", URL: cfg.workerTowerURL, PasswordFile: cfg.workerTowerPasswordFile},
+		{ID: "laptop", Name: "Laptop worker", Kind: "laptop", URL: cfg.workerLaptopURL, PasswordFile: cfg.workerLaptopPasswordFile},
 	})
 	tasks := newTaskManager(store, workers, pushes, cfg)
 	kb := newKnowledgeBase(cfg.knowledgeDir)
@@ -456,6 +478,15 @@ func env(key, fallback string) string {
 func envInt(key string, fallback int) int {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 		if parsed, err := strconv.Atoi(value); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+func envFloat(key string, fallback float64) float64 {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		if parsed, err := strconv.ParseFloat(value, 64); err == nil {
 			return parsed
 		}
 	}

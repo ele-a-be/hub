@@ -18,14 +18,18 @@ type TaskManager struct {
 	workers *WorkerManager
 	pushes  *pushService
 	cfg     config
+
+	resources   func() hostResources
+	queuedAlert func(TaskRecord)
 }
 
 type taskRequest struct {
-	Title     string `json:"title"`
-	Prompt    string `json:"prompt"`
-	Directory string `json:"directory"`
-	Model     string `json:"model"`
-	Agent     string `json:"agent"`
+	Title       string `json:"title"`
+	Prompt      string `json:"prompt"`
+	Directory   string `json:"directory"`
+	Model       string `json:"model"`
+	Agent       string `json:"agent"`
+	WorkerClass string `json:"worker_class"`
 }
 
 type openCodeMessage struct {
@@ -44,7 +48,15 @@ type openCodeMessage struct {
 }
 
 func newTaskManager(store *Store, workers *WorkerManager, pushes *pushService, cfg config) *TaskManager {
-	return &TaskManager{store: store, workers: workers, pushes: pushes, cfg: cfg}
+	manager := &TaskManager{
+		store:     store,
+		workers:   workers,
+		pushes:    pushes,
+		cfg:       cfg,
+		resources: readHostResources,
+	}
+	manager.queuedAlert = manager.notifyQueued
+	return manager
 }
 
 func (m *TaskManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
@@ -93,26 +105,51 @@ func (m *TaskManager) tick(ctx context.Context) {
 		}
 	}
 
+	resources := m.resources()
 	for _, task := range tasks {
 		if task.Status != "queued" {
 			continue
 		}
-		workerID := m.pickWorker(online, busyWorkers)
+		workerID := m.pickWorker(task, online, busyWorkers, resources)
 		if workerID == "" {
-			break
+			if task.QueuedNotifiedAt == nil && !m.workerAvailableFor(task, online, resources) {
+				now := time.Now().UTC()
+				updated, err := m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
+					t.QueuedNotifiedAt = &now
+					return nil
+				})
+				if err != nil {
+					log.Printf("tasks: mark queued notification %s: %v", task.ID, err)
+					continue
+				}
+				log.Printf("tasks: %s queued, no eligible worker online", task.ID)
+				if m.queuedAlert != nil {
+					go m.queuedAlert(updated)
+				}
+			}
+			continue
 		}
 		busyWorkers[workerID] = true
 		m.startTask(ctx, task, workerID)
 	}
 }
 
-func (m *TaskManager) pickWorker(online, busy map[string]bool) string {
+func (m *TaskManager) pickWorker(task TaskRecord, online, busy map[string]bool, resources hostResources) string {
 	for _, cfg := range m.workers.configs {
-		if online[cfg.ID] && !busy[cfg.ID] {
+		if online[cfg.ID] && !busy[cfg.ID] && workerEligible(cfg, task, resources) {
 			return cfg.ID
 		}
 	}
 	return ""
+}
+
+func (m *TaskManager) workerAvailableFor(task TaskRecord, online map[string]bool, resources hostResources) bool {
+	for _, cfg := range m.workers.configs {
+		if online[cfg.ID] && workerEligible(cfg, task, resources) {
+			return true
+		}
+	}
+	return false
 }
 
 func modelRef(profile string) map[string]string {
@@ -304,14 +341,40 @@ func (m *TaskManager) notify(task TaskRecord, title string) {
 	if task.Status == "failed" && task.Error != "" {
 		body = task.Title + " — " + truncate(task.Error, 180)
 	}
-	sent, failed, total := m.pushes.send(ctx, pushNotification{
-		Title: title,
-		Body:  body,
-		URL:   "/",
-		Tag:   "task-" + task.ID,
-	})
-	if total > 0 {
-		log.Printf("tasks: notification %s sent=%d failed=%d total=%d", task.ID, sent, failed, total)
+	if m.pushes != nil {
+		sent, failed, total := m.pushes.send(ctx, pushNotification{
+			Title: title,
+			Body:  body,
+			URL:   "/",
+			Tag:   "task-" + task.ID,
+		})
+		if total > 0 {
+			log.Printf("tasks: notification %s sent=%d failed=%d total=%d", task.ID, sent, failed, total)
+		}
+	}
+	if err := sendAlertEmail(ctx, m.cfg, title, body); err != nil {
+		log.Printf("tasks: email notification %s failed: %v", task.ID, err)
+	}
+}
+
+func (m *TaskManager) notifyQueued(task TaskRecord) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	title := "Task queued"
+	body := task.Title + " — no eligible worker is online; it will start automatically when one is available."
+	if m.pushes != nil {
+		sent, failed, total := m.pushes.send(ctx, pushNotification{
+			Title: title,
+			Body:  body,
+			URL:   "/",
+			Tag:   "task-queued-" + task.ID,
+		})
+		if total > 0 {
+			log.Printf("tasks: queued notification %s sent=%d failed=%d total=%d", task.ID, sent, failed, total)
+		}
+	}
+	if err := sendAlertEmail(ctx, m.cfg, title, body); err != nil {
+		log.Printf("tasks: queued email %s failed: %v", task.ID, err)
 	}
 }
 
@@ -335,11 +398,17 @@ func (m *TaskManager) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	}
 	type workerView struct {
 		WorkerStatus
-		ActiveTaskID string `json:"active_task_id,omitempty"`
+		ActiveTaskID  string `json:"active_task_id,omitempty"`
+		ResourceReady bool   `json:"resource_ready"`
 	}
+	resources := m.resources()
 	out := make([]workerView, 0, len(statuses))
 	for _, status := range statuses {
-		out = append(out, workerView{WorkerStatus: status, ActiveTaskID: active[status.ID]})
+		resourceReady := true
+		if cfg, ok := m.workers.get(status.ID); ok {
+			resourceReady = workerResourceReady(cfg, resources)
+		}
+		out = append(out, workerView{WorkerStatus: status, ActiveTaskID: active[status.ID], ResourceReady: resourceReady})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"workers": out})
 }
@@ -393,17 +462,24 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	if agent != "plan" {
 		agent = "build"
 	}
+	workerClass := strings.ToLower(strings.TrimSpace(req.WorkerClass))
+	switch workerClass {
+	case "light", "heavy":
+	default:
+		workerClass = "auto"
+	}
 	now := time.Now().UTC()
 	task := TaskRecord{
-		ID:        "tsk_" + randomToken(9),
-		Title:     title,
-		Prompt:    req.Prompt,
-		Directory: directory,
-		Model:     model,
-		Agent:     agent,
-		Status:    "queued",
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          "tsk_" + randomToken(9),
+		Title:       title,
+		Prompt:      req.Prompt,
+		Directory:   directory,
+		Model:       model,
+		Agent:       agent,
+		WorkerClass: workerClass,
+		Status:      "queued",
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 	if err := m.store.CreateTask(task); err != nil {
 		writeError(w, http.StatusInternalServerError, "unable to create task")
@@ -527,4 +603,3 @@ func errorString(value any) string {
 		return truncate(string(raw), 2000)
 	}
 }
-

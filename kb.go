@@ -412,4 +412,3 @@ func kbSnippet(body string, terms []string) string {
 	}
 	return snippet
 }
-

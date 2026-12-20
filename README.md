@@ -4,9 +4,19 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.12.0)
+## Current slice (v0.13.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Multi-tier worker routing**: workers are configurable in preference
+  order: `vps-local` (kind `light`, resource-gated on host MemAvailable and
+  1-minute load, only generic `/home/lucas` workspace), `tower-worker` (kind
+  `heavy`), `laptop` (kind `laptop`). Task `worker_class` is `auto` (generic
+  `/home/lucas` → light, repo subdirs → heavy), `light`, or `heavy`; light
+  tasks try VPS → tower → laptop, heavy tasks skip VPS; one task per worker.
+  Worker health checks run in parallel. When no eligible worker is online a
+  queued task is marked once (`queued_notified_at`) and Web Push + email
+  notifications are sent. Task completion/failure notifications now include
+  email as well as Web Push.
 - **Apps registry panel + deploy notifications**: `GET /api/apps` returns one
   summary per production app (repo/name, URL, status, health, current
   SHA/ref/image, last 10 revisions, rollback target, preview count, ports and

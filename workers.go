@@ -20,6 +20,10 @@ type workerConfig struct {
 	Kind         string
 	URL          string
 	PasswordFile string
+
+	// Optional resource gate for workers running on the Hub host itself.
+	MinAvailableMB int
+	MaxLoad        float64
 }
 
 type WorkerStatus struct {
@@ -152,14 +156,21 @@ func (m *WorkerManager) checkOne(ctx context.Context, cfg workerConfig) WorkerSt
 }
 
 func (m *WorkerManager) CheckAll(ctx context.Context) []WorkerStatus {
-	out := make([]WorkerStatus, 0, len(m.configs))
-	for _, cfg := range m.configs {
-		status := m.checkOne(ctx, cfg)
-		m.mu.Lock()
-		m.statuses[cfg.ID] = status
-		m.mu.Unlock()
-		out = append(out, status)
+	out := make([]WorkerStatus, len(m.configs))
+	var wg sync.WaitGroup
+	for i, cfg := range m.configs {
+		wg.Add(1)
+		go func(index int, config workerConfig) {
+			defer wg.Done()
+			out[index] = m.checkOne(ctx, config)
+		}(i, cfg)
 	}
+	wg.Wait()
+	m.mu.Lock()
+	for _, status := range out {
+		m.statuses[status.ID] = status
+	}
+	m.mu.Unlock()
 	return out
 }
 

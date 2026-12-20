@@ -11,6 +11,7 @@
     error?: string;
     last_checked: string;
     active_task_id?: string;
+    resource_ready?: boolean;
   };
   type TaskMessage = { role: string; text: string; time: string };
   type PendingPermission = { id: string; action: string; resources: string[] };
@@ -21,6 +22,7 @@
     directory: string;
     model: string;
     agent: string;
+    worker_class?: string;
     worker_id?: string;
     status: string;
     session_id?: string;
@@ -45,6 +47,7 @@
     directory: '/home/lucas',
     model: 'flash',
     agent: 'build',
+    worker_class: 'auto',
   });
 
   async function getJSON<T>(url: string, init?: RequestInit): Promise<T> {
@@ -184,7 +187,7 @@
     return model === 'pro' ? 'DeepSeek V4 Pro' : 'DeepSeek V4.1 Flash';
   }
 
-  let activeWorker = $derived(workers[0]);
+  let anyWorkerOnline = $derived(workers.some((worker) => worker.online));
   let busy = $derived(tasks.some((task) => task.status === 'running' || task.status === 'waiting'));
 
   onMount(() => {
@@ -199,16 +202,24 @@
     <div>
       <div class="flex flex-wrap items-center gap-2">
         <h2 class="text-sm font-medium text-white">Agent tasks</h2>
-        <span class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${activeWorker?.online ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300' : 'border-amber-300/20 bg-amber-300/10 text-amber-200'}`}>
-          <span class={`h-1.5 w-1.5 rounded-full ${activeWorker?.online ? 'bg-emerald-400' : 'bg-amber-300'}`}></span>
-          {activeWorker?.name ?? 'Tower worker'} · {activeWorker?.online ? `online${activeWorker.version ? ` · v${activeWorker.version}` : ''}` : 'offline or gaming'}
-        </span>
+        {#each workers as worker (worker.id)}
+          <span class={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${worker.online && (worker.resource_ready ?? true) ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300' : 'border-amber-300/20 bg-amber-300/10 text-amber-200'}`}>
+            <span class={`h-1.5 w-1.5 rounded-full ${worker.online && (worker.resource_ready ?? true) ? 'bg-emerald-400' : 'bg-amber-300'}`}></span>
+            {worker.name}
+            <span class="font-normal text-zinc-500">
+              {#if !worker.online}offline{:else if worker.resource_ready === false}low resources{:else}online{worker.version ? ` · v${worker.version}` : ''}{/if}
+            </span>
+          </span>
+        {/each}
+        {#if workers.length === 0}
+          <span class="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] text-zinc-400">No workers configured</span>
+        {/if}
         {#if busy}
           <span class="text-[11px] text-sky-300">working…</span>
         {/if}
       </div>
       <p class="mt-1 text-xs leading-5 text-zinc-500">
-        OpenCode tasks run on the tower worker when it is free, one at a time. Flash for implementation, Pro for hard reasoning; queued tasks wait while the tower is gaming.
+        Light tasks try the VPS worker when memory and load allow, then the tower worker when not gaming, then the laptop worker; heavy repo tasks skip the VPS. One task per worker; when no eligible worker is online the task stays queued and notifies you.
       </p>
     </div>
     <span class="text-[11px] text-zinc-600">{lastUpdated ? `Synced ${lastUpdated}` : ''}</span>
@@ -252,7 +263,7 @@
             class="mt-1.5 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 font-mono text-xs text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/50 focus:ring-2 focus:ring-emerald-400/15"
           />
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div>
             <label for="task-model" class="block text-[11px] font-medium text-zinc-500">Model</label>
             <select
@@ -275,6 +286,18 @@
               <option value="plan">Plan</option>
             </select>
           </div>
+          <div>
+            <label for="task-worker-class" class="block text-[11px] font-medium text-zinc-500">Worker</label>
+            <select
+              id="task-worker-class"
+              bind:value={form.worker_class}
+              class="mt-1.5 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white outline-none focus:border-emerald-400/50"
+            >
+              <option value="auto">Auto</option>
+              <option value="light">Light · VPS</option>
+              <option value="heavy">Heavy · tower/laptop</option>
+            </select>
+          </div>
         </div>
         <button
           onclick={createTask}
@@ -283,9 +306,9 @@
         >
           {submitting ? 'Queueing…' : 'Queue task'}
         </button>
-        {#if activeWorker && !activeWorker.online}
+        {#if workers.length > 0 && !anyWorkerOnline}
           <p class="text-[11px] leading-5 text-amber-200/80">
-            The tower worker is offline or saved for gaming. The task will wait in the queue and start automatically when it is available.
+            No worker is online right now. The task will stay queued and you will get a notification when it starts.
           </p>
         {/if}
       </div>
@@ -313,7 +336,7 @@
                 </div>
                 <h3 class="mt-2 truncate text-sm font-medium text-zinc-100">{task.title}</h3>
                 <p class="mt-1 truncate font-mono text-[10px] text-zinc-600">
-                  {modelName(task.model)} · {task.agent} · {task.directory}
+                  {modelName(task.model)} · {task.agent} · {task.directory} · {task.worker_class || 'auto'}{task.worker_id ? ` · on ${task.worker_id}` : ''}
                 </p>
               </div>
               {#if task.status === 'queued' || task.status === 'running' || task.status === 'waiting'}

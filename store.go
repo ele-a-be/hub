@@ -49,23 +49,25 @@ type PendingPermission struct {
 }
 
 type TaskRecord struct {
-	ID          string              `json:"id"`
-	Title       string              `json:"title"`
-	Prompt      string              `json:"prompt"`
-	Directory   string              `json:"directory"`
-	Model       string              `json:"model"`
-	Agent       string              `json:"agent"`
-	WorkerID    string              `json:"worker_id,omitempty"`
-	Status      string              `json:"status"`
-	SessionID   string              `json:"session_id,omitempty"`
-	Error       string              `json:"error,omitempty"`
-	Summary     string              `json:"summary,omitempty"`
-	Messages    []TaskMessage       `json:"messages,omitempty"`
-	Permissions []PendingPermission `json:"permissions,omitempty"`
-	CreatedAt   time.Time           `json:"created_at"`
-	UpdatedAt   time.Time           `json:"updated_at"`
-	StartedAt   *time.Time          `json:"started_at,omitempty"`
-	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
+	ID               string              `json:"id"`
+	Title            string              `json:"title"`
+	Prompt           string              `json:"prompt"`
+	Directory        string              `json:"directory"`
+	Model            string              `json:"model"`
+	Agent            string              `json:"agent"`
+	WorkerClass      string              `json:"worker_class,omitempty"`
+	WorkerID         string              `json:"worker_id,omitempty"`
+	Status           string              `json:"status"`
+	SessionID        string              `json:"session_id,omitempty"`
+	Error            string              `json:"error,omitempty"`
+	Summary          string              `json:"summary,omitempty"`
+	Messages         []TaskMessage       `json:"messages,omitempty"`
+	Permissions      []PendingPermission `json:"permissions,omitempty"`
+	CreatedAt        time.Time           `json:"created_at"`
+	UpdatedAt        time.Time           `json:"updated_at"`
+	StartedAt        *time.Time          `json:"started_at,omitempty"`
+	FinishedAt       *time.Time          `json:"finished_at,omitempty"`
+	QueuedNotifiedAt *time.Time          `json:"queued_notified_at,omitempty"`
 }
 
 type DeploymentRevision struct {
@@ -417,6 +419,10 @@ func cloneTask(task TaskRecord) TaskRecord {
 	if task.FinishedAt != nil {
 		t := *task.FinishedAt
 		out.FinishedAt = &t
+	}
+	if task.QueuedNotifiedAt != nil {
+		t := *task.QueuedNotifiedAt
+		out.QueuedNotifiedAt = &t
 	}
 	return out
 }
