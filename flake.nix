@@ -18,7 +18,7 @@
             pname = "hub-web";
             inherit version;
             src = ./web;
-            npmDepsHash = pkgs.lib.fakeHash;
+            npmDepsHash = "sha256-/7VexJycO/do8vlnXZWXtEvXckYjHTbJxhO9a+qq5us=";
             nativeBuildInputs = [ pkgs.nodejs ];
             installPhase = ''
               runHook preInstall
