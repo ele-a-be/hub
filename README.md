@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.13.0)
+## Current slice (v0.14.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Deploy API hardening**: GitHub Actions OIDC authentication on the public
+  deploy listener (issuer `https://token.actions.githubusercontent.com`,
+  audience `ele-a-be-hub`, RS256 JWKS cached; repository claim must match the
+  requested repo; shared Bearer deploy token remains accepted as fallback).
+  Per-client-IP token-bucket rate limiting on `/api/*` (`HUB_RATE_LIMIT_RPS`
+  default 10, `HUB_RATE_LIMIT_BURST` default 40, HTTP 429 + Retry-After) and
+  audit logs with client IP/status/duration for deploy/MCP requests.
 - **Multi-tier worker routing**: workers are configurable in preference
   order: `vps-local` (kind `light`, resource-gated on host MemAvailable and
   1-minute load, only generic `/home/lucas` workspace), `tower-worker` (kind

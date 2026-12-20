@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -32,7 +33,10 @@ type DeployManager struct {
 	runDocker   func(ctx context.Context, args ...string) (string, error)
 	healthCheck func(ctx context.Context, port int) error
 	notify      func(ctx context.Context, title, body, tag string)
+	oidc        *oidcVerifier
 }
+
+var errDeployTokenNotConfigured = errors.New("deploy token is not configured")
 
 var (
 	ghcrImagePattern = regexp.MustCompile(`^ghcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?::[A-Za-z0-9._-]+|@sha256:[a-f0-9]{64})$`)
@@ -113,7 +117,11 @@ func (d *DeployManager) deployHandler(kb *KnowledgeBase) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	return logRequests(mux)
+	limiter := newRateLimiter(d.cfg.rateLimitRPS, d.cfg.rateLimitBurst)
+	root := http.NewServeMux()
+	root.Handle("/api/", limiter.middleware(mux))
+	root.Handle("/", mux)
+	return auditRequests(root)
 }
 
 func (d *DeployManager) proxyHandler() http.Handler {
@@ -357,17 +365,53 @@ type deployRequest struct {
 	Image string `json:"image"`
 }
 
-func (d *DeployManager) authorized(r *http.Request) bool {
+func (d *DeployManager) verifyDeployToken(ctx context.Context, raw string) (*oidcClaims, error) {
+	if strings.Count(raw, ".") == 2 && d.oidc != nil {
+		claims, err := d.oidc.verify(ctx, raw)
+		if err != nil {
+			return nil, err
+		}
+		return &claims, nil
+	}
 	expected, err := d.deployToken()
 	if err != nil {
-		return false
+		return nil, errDeployTokenNotConfigured
 	}
+	if subtle.ConstantTimeCompare([]byte(raw), []byte(expected)) != 1 {
+		return nil, errors.New("invalid deploy token")
+	}
+	return nil, nil
+}
+
+func (d *DeployManager) authenticateDeploy(w http.ResponseWriter, r *http.Request) (*oidcClaims, bool) {
 	header := strings.TrimSpace(r.Header.Get("Authorization"))
 	const prefix = "Bearer "
-	if !strings.HasPrefix(header, prefix) {
-		return false
+	if !strings.HasPrefix(header, prefix) || strings.TrimSpace(strings.TrimPrefix(header, prefix)) == "" {
+		if d.oidc == nil {
+			if _, err := d.deployToken(); err != nil {
+				writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
+				return nil, false
+			}
+		}
+		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+		return nil, false
 	}
-	return subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(header, prefix))), []byte(expected)) == 1
+	raw := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+	claims, err := d.verifyDeployToken(r.Context(), raw)
+	if err != nil {
+		if errors.Is(err, errDeployTokenNotConfigured) {
+			writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
+			return nil, false
+		}
+		log.Printf("deploy: auth failed: %v", err)
+		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+		return nil, false
+	}
+	return claims, true
+}
+
+func deployAuthMatchesRepo(claims *oidcClaims, repo string) bool {
+	return claims == nil || strings.EqualFold(claims.Repository, repo)
 }
 
 func decodeDeployRequest(w http.ResponseWriter, r *http.Request) (deployRequest, bool) {
@@ -392,17 +436,20 @@ func decodeDeployRequest(w http.ResponseWriter, r *http.Request) (deployRequest,
 }
 
 func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Request) {
-	if _, err := d.deployToken(); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
-		return
-	}
-	if !d.authorized(r) {
-		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+	claims, ok := d.authenticateDeploy(w, r)
+	if !ok {
 		return
 	}
 	req, ok := decodeDeployRequest(w, r)
 	if !ok {
 		return
+	}
+	if !deployAuthMatchesRepo(claims, req.Repo) {
+		writeError(w, http.StatusForbidden, "OIDC token repository does not match target repo")
+		return
+	}
+	if claims != nil {
+		log.Printf("deploy: OIDC preview %s ref=%s event=%s actor=%s", claims.Repository, claims.Ref, claims.EventName, claims.Actor)
 	}
 	record, err := d.deployPreview(context.Background(), req.Repo, req.Ref, req.SHA, req.Image)
 	if err != nil {
@@ -426,17 +473,20 @@ func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Reque
 }
 
 func (d *DeployManager) handleDeployProduction(w http.ResponseWriter, r *http.Request) {
-	if _, err := d.deployToken(); err != nil {
-		writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
-		return
-	}
-	if !d.authorized(r) {
-		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+	claims, ok := d.authenticateDeploy(w, r)
+	if !ok {
 		return
 	}
 	req, ok := decodeDeployRequest(w, r)
 	if !ok {
 		return
+	}
+	if !deployAuthMatchesRepo(claims, req.Repo) {
+		writeError(w, http.StatusForbidden, "OIDC token repository does not match target repo")
+		return
+	}
+	if claims != nil {
+		log.Printf("deploy: OIDC production %s ref=%s event=%s actor=%s", claims.Repository, claims.Ref, claims.EventName, claims.Actor)
 	}
 	record, err := d.deployProduction(context.Background(), req.Repo, req.Ref, req.SHA, req.Image)
 	if err != nil {

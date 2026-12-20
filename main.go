@@ -60,6 +60,11 @@ type config struct {
 	kbMcpTokenFile            string
 	healthIntervalSeconds     int
 	healthFailureThreshold    int
+	rateLimitRPS              float64
+	rateLimitBurst            int
+	deployOIDCAudience        string
+	deployOIDCIssuer          string
+	deployOIDCJWKSURL         string
 }
 
 type hostInfo struct {
@@ -144,6 +149,11 @@ func main() {
 		kbMcpTokenFile:            env("HUB_KB_MCP_TOKEN_FILE", "/run/secrets/kb_mcp_token"),
 		healthIntervalSeconds:     envInt("HUB_HEALTH_INTERVAL_SECONDS", 60),
 		healthFailureThreshold:    envInt("HUB_HEALTH_FAILURE_THRESHOLD", 2),
+		rateLimitRPS:              envFloat("HUB_RATE_LIMIT_RPS", 10),
+		rateLimitBurst:            envInt("HUB_RATE_LIMIT_BURST", 40),
+		deployOIDCAudience:        env("HUB_DEPLOY_OIDC_AUDIENCE", "ele-a-be-hub"),
+		deployOIDCIssuer:          env("HUB_DEPLOY_OIDC_ISSUER", "https://token.actions.githubusercontent.com"),
+		deployOIDCJWKSURL:         env("HUB_DEPLOY_OIDC_JWKS_URL", "https://token.actions.githubusercontent.com/.well-known/jwks"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -171,6 +181,9 @@ func main() {
 	tasks := newTaskManager(store, workers, pushes, cfg)
 	kb := newKnowledgeBase(cfg.knowledgeDir)
 	deploys := newDeployManager(store, cfg)
+	if cfg.deployOIDCAudience != "" {
+		deploys.oidc = newOIDCVerifier(cfg.deployOIDCIssuer, cfg.deployOIDCAudience, cfg.deployOIDCJWKSURL)
+	}
 	health := newHealthMonitor(store, pushes, cfg)
 	deploys.notify = health.sendAlert
 
