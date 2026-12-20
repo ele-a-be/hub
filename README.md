@@ -4,9 +4,17 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.8.0)
+## Current slice (v0.9.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **True blue/green production deploys**: the existing production record now
+  stays active and routed while the replacement container pulls, starts and
+  passes `/healthz` on a fresh port. Only after that does the record switch,
+  followed by removal of the old container. On pull/start/health failure the
+  new container is removed and the old record/container are untouched (the
+  record and its port stay stable for the API caller). Deploy operations are serialized
+  with a mutex; unit tests cover switch timing, rollback on health/pull
+  failure, first-deploy success/failure.
 - **Knowledge base automation**: `GET /api/kb/lint` (admin session) validates
   frontmatter, required metadata, internal Markdown links, project index
   coverage, log headings and obvious accidental secrets; the Knowledge panel

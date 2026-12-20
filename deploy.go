@@ -16,12 +16,21 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 type DeployManager struct {
 	store *Store
 	cfg   config
+
+	// deployMu serializes container create/replace operations so port
+	// allocation and blue/green swaps cannot race with each other.
+	deployMu sync.Mutex
+
+	// Test seams; nil means the real Docker CLI and HTTP health probe.
+	runDocker   func(ctx context.Context, args ...string) (string, error)
+	healthCheck func(ctx context.Context, port int) error
 }
 
 var (
@@ -360,6 +369,8 @@ func allocatePort(deployments []DeploymentRecord) int {
 // and the persisted record switched, then the old container is removed. If
 // anything fails, the old container and record remain serving.
 func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha, image string) (DeploymentRecord, error) {
+	d.deployMu.Lock()
+	defer d.deployMu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
 	host := productionLabel(repo) + "." + d.cfg.appsDomain
@@ -377,38 +388,13 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 		return DeploymentRecord{}, fmt.Errorf("no free production ports")
 	}
 	now := time.Now().UTC()
+	var id string
 	var record DeploymentRecord
 	if existing != nil {
+		id = existing.ID
 		record = *existing
-		record.Image = image
-		record.Ref = truncate(ref, 120)
-		record.SHA = truncate(sha, 64)
-		record.Kind = "production"
-		record.Container = "ea-" + record.ID + "-" + randomToken(4)
-		record.Port = port
-		record.PreviewUser = ""
-		record.PreviewPassword = ""
-		record.Status = "deploying"
-		record.Error = ""
-		updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
-			r.Image = record.Image
-			r.Ref = record.Ref
-			r.SHA = record.SHA
-			r.Kind = record.Kind
-			r.Container = record.Container
-			r.Port = record.Port
-			r.PreviewUser = ""
-			r.PreviewPassword = ""
-			r.Status = "deploying"
-			r.Error = ""
-			return nil
-		})
-		if err != nil {
-			return record, err
-		}
-		record = updated
 	} else {
-		id := "dep_" + randomToken(9)
+		id = "dep_" + randomToken(9)
 		record = DeploymentRecord{
 			ID:        id,
 			Repo:      repo,
@@ -427,24 +413,20 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 			return record, err
 		}
 	}
+	newContainer := "ea-" + id + "-" + randomToken(4)
 
-	newContainer := record.Container
-	rollback := func(cause error) (DeploymentRecord, error) {
+	fail := func(cause error) (DeploymentRecord, error) {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
 		_, _ = d.docker(cleanupCtx, "rm", "-f", newContainer)
-		if existing != nil && existing.Status == "running" {
-			restored, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
-				*r = *existing
-				r.Error = ""
-				return nil
-			})
-			if err == nil {
-				record = restored
-			}
-			return record, fmt.Errorf("%w (rolled back to %s)", cause, truncate(existing.Image, 120))
+		if existing != nil {
+			// The previous record and container were never touched; return a
+			// transient copy carrying the rollback error for the API caller.
+			failed := *existing
+			failed.Error = truncate(fmt.Sprintf("%v (rolled back; previous version remains active)", cause), 1000)
+			return failed, fmt.Errorf("%w (rolled back to %s)", cause, truncate(existing.Image, 120))
 		}
-		updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+		updated, err := d.store.UpdateDeployment(id, func(r *DeploymentRecord) error {
 			r.Status = "failed"
 			r.Error = truncate(cause.Error(), 1000)
 			return nil
@@ -456,7 +438,7 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 	}
 
 	if _, err := d.docker(ctx, "pull", image); err != nil {
-		return rollback(fmt.Errorf("pull image: %w", err))
+		return fail(fmt.Errorf("pull image: %w", err))
 	}
 	if _, err := d.docker(ctx,
 		"run", "-d",
@@ -470,19 +452,38 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 		"-e", "APP_ENV=production",
 		image,
 	); err != nil {
-		return rollback(fmt.Errorf("start container: %w", err))
+		return fail(fmt.Errorf("start container: %w", err))
 	}
-	if err := waitHealthy(ctx, port); err != nil {
-		return rollback(fmt.Errorf("health check: %w", err))
+	if err := d.checkHealth(ctx, port); err != nil {
+		return fail(fmt.Errorf("health check: %w", err))
 	}
 
-	updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
-		r.Status = "running"
-		r.Error = ""
-		return nil
-	})
+	var updated DeploymentRecord
+	var err error
+	if existing != nil {
+		updated, err = d.store.UpdateDeployment(id, func(r *DeploymentRecord) error {
+			r.Image = image
+			r.Ref = truncate(ref, 120)
+			r.SHA = truncate(sha, 64)
+			r.Kind = "production"
+			r.Container = newContainer
+			r.Port = port
+			r.PreviewUser = ""
+			r.PreviewPassword = ""
+			r.Status = "running"
+			r.Error = ""
+			return nil
+		})
+	} else {
+		updated, err = d.store.UpdateDeployment(id, func(r *DeploymentRecord) error {
+			r.Container = newContainer
+			r.Status = "running"
+			r.Error = ""
+			return nil
+		})
+	}
 	if err != nil {
-		return rollback(err)
+		return fail(err)
 	}
 	if existing != nil && existing.Container != "" && existing.Container != newContainer {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -521,6 +522,8 @@ func previewLabel(repo, sha, ref string) string {
 }
 
 func (d *DeployManager) deployPreview(parent context.Context, repo, ref, sha, image string) (DeploymentRecord, error) {
+	d.deployMu.Lock()
+	defer d.deployMu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
 	defer cancel()
 	label := previewLabel(repo, sha, ref)
@@ -625,7 +628,7 @@ func (d *DeployManager) deployPreview(parent context.Context, repo, ref, sha, im
 	); err != nil {
 		return fail(fmt.Errorf("start container: %w", err))
 	}
-	if err := waitHealthy(ctx, record.Port); err != nil {
+	if err := d.checkHealth(ctx, record.Port); err != nil {
 		return fail(fmt.Errorf("health check: %w", err))
 	}
 	updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
@@ -672,10 +675,20 @@ func waitHealthy(ctx context.Context, port int) error {
 }
 
 func (d *DeployManager) docker(ctx context.Context, args ...string) (string, error) {
+	if d.runDocker != nil {
+		return d.runDocker(ctx, args...)
+	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("docker %s: %s", args[0], truncate(strings.TrimSpace(string(output)), 500))
 	}
 	return strings.TrimSpace(string(output)), nil
+}
+
+func (d *DeployManager) checkHealth(ctx context.Context, port int) error {
+	if d.healthCheck != nil {
+		return d.healthCheck(ctx, port)
+	}
+	return waitHealthy(ctx, port)
 }
