@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import AuthScreen from './lib/AuthScreen.svelte';
+  import TasksPanel from './lib/TasksPanel.svelte';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './lib/webauthn';
 
   type Meter = { status?: string; percent?: number; resetsAt?: string };
@@ -575,6 +576,8 @@
         </article>
       </section>
 
+      <TasksPanel />
+
       <section class="rounded-2xl border border-white/8 bg-white/[0.03] p-5">
         <div class="flex items-start justify-between gap-4">
           <div>
@@ -586,9 +589,9 @@
         <div class="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {#each [
             ['Previews', 'branch deployments on the VPS'],
-            ['Agents', 'OpenCode sessions and approvals'],
+            ['App factory', 'templates, auto-merge and production deploys'],
             ['Knowledge base', 'OKF bundle and search'],
-            ['Tower + Android', 'gaming mode and device tests'],
+            ['Android lab', 'Redmi device gateway and emulator tests'],
           ] as [name, description]}
             <div class="flex items-start gap-3 rounded-xl border border-white/6 bg-black/20 px-3 py-2.5">
               <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-600"></span>

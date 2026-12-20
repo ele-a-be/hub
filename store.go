@@ -36,11 +36,44 @@ type PushSubscriptionRecord struct {
 	CreatedAt    time.Time            `json:"created_at"`
 }
 
+type TaskMessage struct {
+	Role string    `json:"role"`
+	Text string    `json:"text"`
+	Time time.Time `json:"time"`
+}
+
+type PendingPermission struct {
+	ID        string   `json:"id"`
+	Action    string   `json:"action"`
+	Resources []string `json:"resources"`
+}
+
+type TaskRecord struct {
+	ID          string              `json:"id"`
+	Title       string              `json:"title"`
+	Prompt      string              `json:"prompt"`
+	Directory   string              `json:"directory"`
+	Model       string              `json:"model"`
+	Agent       string              `json:"agent"`
+	WorkerID    string              `json:"worker_id,omitempty"`
+	Status      string              `json:"status"`
+	SessionID   string              `json:"session_id,omitempty"`
+	Error       string              `json:"error,omitempty"`
+	Summary     string              `json:"summary,omitempty"`
+	Messages    []TaskMessage       `json:"messages,omitempty"`
+	Permissions []PendingPermission `json:"permissions,omitempty"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
+	StartedAt   *time.Time          `json:"started_at,omitempty"`
+	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
+}
+
 type persistentState struct {
 	UserHandle        string                   `json:"user_handle"`
 	Credentials       []CredentialRecord       `json:"credentials"`
 	Sessions          map[string]SessionRecord `json:"sessions"`
 	PushSubscriptions []PushSubscriptionRecord `json:"push_subscriptions"`
+	Tasks             []TaskRecord             `json:"tasks"`
 	VAPIDPublicKey    string                   `json:"vapid_public_key"`
 	VAPIDPrivateKey   string                   `json:"vapid_private_key"`
 }
@@ -71,6 +104,9 @@ func newStore(dataDir string) (*Store, error) {
 	}
 	if s.data.PushSubscriptions == nil {
 		s.data.PushSubscriptions = []PushSubscriptionRecord{}
+	}
+	if s.data.Tasks == nil {
+		s.data.Tasks = []TaskRecord{}
 	}
 	changed := false
 	if s.data.UserHandle == "" {
@@ -263,6 +299,93 @@ func (s *Store) PushSubscriptions() []PushSubscriptionRecord {
 	defer s.mu.Unlock()
 	out := make([]PushSubscriptionRecord, len(s.data.PushSubscriptions))
 	copy(out, s.data.PushSubscriptions)
+	return out
+}
+
+func (s *Store) CreateTask(record TaskRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.data.Tasks {
+		if existing.ID == record.ID {
+			return errors.New("task already exists")
+		}
+	}
+	s.data.Tasks = append(s.data.Tasks, record)
+	return s.saveLocked()
+}
+
+func (s *Store) ListTasks() []TaskRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]TaskRecord, len(s.data.Tasks))
+	for i, task := range s.data.Tasks {
+		out[i] = cloneTask(task)
+	}
+	return out
+}
+
+func (s *Store) GetTask(id string) (TaskRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, task := range s.data.Tasks {
+		if task.ID == id {
+			return cloneTask(task), true
+		}
+	}
+	return TaskRecord{}, false
+}
+
+func (s *Store) UpdateTask(id string, mutate func(*TaskRecord) error) (TaskRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.data.Tasks {
+		if s.data.Tasks[i].ID != id {
+			continue
+		}
+		if err := mutate(&s.data.Tasks[i]); err != nil {
+			return TaskRecord{}, err
+		}
+		s.data.Tasks[i].UpdatedAt = time.Now().UTC()
+		if err := s.saveLocked(); err != nil {
+			return TaskRecord{}, err
+		}
+		return cloneTask(s.data.Tasks[i]), nil
+	}
+	return TaskRecord{}, errors.New("task not found")
+}
+
+func (s *Store) DeleteTask(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, task := range s.data.Tasks {
+		if task.ID == id {
+			s.data.Tasks = append(s.data.Tasks[:i], s.data.Tasks[i+1:]...)
+			return s.saveLocked()
+		}
+	}
+	return errors.New("task not found")
+}
+
+func cloneTask(task TaskRecord) TaskRecord {
+	out := task
+	if task.Messages != nil {
+		out.Messages = append([]TaskMessage(nil), task.Messages...)
+	}
+	if task.Permissions != nil {
+		out.Permissions = make([]PendingPermission, len(task.Permissions))
+		for i, permission := range task.Permissions {
+			out.Permissions[i] = permission
+			out.Permissions[i].Resources = append([]string(nil), permission.Resources...)
+		}
+	}
+	if task.StartedAt != nil {
+		t := *task.StartedAt
+		out.StartedAt = &t
+	}
+	if task.FinishedAt != nil {
+		t := *task.FinishedAt
+		out.FinishedAt = &t
+	}
 	return out
 }
 

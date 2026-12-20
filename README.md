@@ -4,9 +4,20 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.2.0)
+## Current slice (v0.3.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Workers + agent tasks**: one registered worker (`tower-worker` OpenCode
+  2.5.1 server, Basic auth password from
+  `/run/secrets/tower_worker_opencode_password`), health checks via
+  `/api/info`, a persisted FIFO task queue, one running task per worker,
+  session creation/prompting through the OpenCode server API, message polling,
+  completion/failure detection, Web Push notifications on completion/failure,
+  cancel/interrupt and pending-permission replies. Models: DeepSeek V4.1 Flash
+  (`flash`) and V4 Pro (`pro`) through `opencode-go`; agents `build`/`plan`;
+  working directory restricted to `/home/lucas` and subdirectories.
+- Hub UI: **Agent tasks** panel (worker status, new-task form, live task cards,
+  permission buttons, cancel).
 - **Passkey auth** (WebAuthn, go-webauthn): first-run passkey registration,
   passkey login, signed HttpOnly session cookies (30 days, hashed server-side),
   step-up window (10 min) and one-time pairing codes so a second device can
