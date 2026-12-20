@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -95,6 +98,9 @@ func TestDeployProductionSwitchesAfterHealthy(t *testing.T) {
 	stored := store.ListDeployments()
 	if len(stored) != 1 || stored[0].Container != updated.Container || stored[0].Port != updated.Port || stored[0].Image != updated.Image {
 		t.Fatalf("stored record was not switched: %+v", stored)
+	}
+	if len(updated.Revisions) != 2 || updated.Revisions[0].Image != old.Image || updated.Revisions[1].Image != "ghcr.io/ele-a-be/hello:new" || updated.Revisions[1].SHA != "newsha" {
+		t.Fatalf("revision history not seeded/appended: %+v", updated.Revisions)
 	}
 	runArgs := runCallArgs(t, calls)
 	if !slices.Contains(runArgs, updated.Container) || !slices.Contains(runArgs, "127.0.0.1:10001:8080") || !slices.Contains(runArgs, "ghcr.io/ele-a-be/hello:new") {
@@ -236,7 +242,174 @@ func TestDeployProductionFirstDeploySuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("deployProduction: %v", err)
 	}
-	if updated.Status != "running" || updated.Kind != "production" || updated.Host != "newapp.apps.test" || updated.Port != 10000 || updated.Container == "" {
+	if updated.Status != "running" || updated.Kind != "production" || updated.Host != "newapp.apps.test" || updated.Port != 10000 || updated.Container == "" || len(updated.Revisions) != 1 || updated.Revisions[0].Image != "ghcr.io/ele-a-be/newapp:sha1" {
 		t.Fatalf("unexpected first deploy record: %+v", updated)
+	}
+}
+
+func TestDeployProductionHistoryDedupesAndBounds(t *testing.T) {
+	store, err := newStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("newStore: %v", err)
+	}
+	dm := newDeployManager(store, config{appsDomain: "apps.test", previewDomain: "preview.test"})
+	dm.runDocker = func(_ context.Context, _ ...string) (string, error) { return "", nil }
+	dm.healthCheck = func(_ context.Context, _ int) error { return nil }
+	ctx := context.Background()
+	// Fresh deploy records one revision.
+	record, err := dm.deployProduction(ctx, "ele-a-be/hist", "main", "sha1", "ghcr.io/ele-a-be/hist:sha1")
+	if err != nil {
+		t.Fatalf("deploy 1: %v", err)
+	}
+	if len(record.Revisions) != 1 || record.Revisions[0].SHA != "sha1" {
+		t.Fatalf("deploy 1 revisions = %+v", record.Revisions)
+	}
+	// Different revision appends and becomes active last.
+	record, err = dm.deployProduction(ctx, "ele-a-be/hist", "main", "sha2", "ghcr.io/ele-a-be/hist:sha2")
+	if err != nil {
+		t.Fatalf("deploy 2: %v", err)
+	}
+	if len(record.Revisions) != 2 || record.Revisions[0].SHA != "sha1" || record.Revisions[1].SHA != "sha2" {
+		t.Fatalf("deploy 2 revisions = %+v", record.Revisions)
+	}
+	// Redeploying the same image/SHA does not duplicate history.
+	record, err = dm.deployProduction(ctx, "ele-a-be/hist", "main", "sha2", "ghcr.io/ele-a-be/hist:sha2")
+	if err != nil {
+		t.Fatalf("deploy 2 repeat: %v", err)
+	}
+	if len(record.Revisions) != 2 || record.Revisions[1].Image != "ghcr.io/ele-a-be/hist:sha2" {
+		t.Fatalf("dedupe failed: %+v", record.Revisions)
+	}
+	// History is capped and never grows unbounded.
+	for i := 3; i <= maxProductionRevisions+5; i++ {
+		sha := "sha" + strings.Repeat("x", i)
+		record, err = dm.deployProduction(ctx, "ele-a-be/hist", "main", sha, "ghcr.io/ele-a-be/hist:"+sha)
+		if err != nil {
+			t.Fatalf("deploy cap %d: %v", i, err)
+		}
+	}
+	if len(record.Revisions) != maxProductionRevisions || record.Revisions[len(record.Revisions)-1].SHA != record.SHA {
+		t.Fatalf("history cap/active ordering wrong: %d revisions, current=%s", len(record.Revisions), record.SHA)
+	}
+	if record.Revisions[0].SHA == record.SHA {
+		t.Fatalf("oldest revision should not be current: %+v", record.Revisions)
+	}
+}
+
+func TestRollbackTargetAndHandler(t *testing.T) {
+	store, err := newStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("newStore: %v", err)
+	}
+	now := time.Now().UTC().Add(-2 * time.Hour)
+	revisions := []DeploymentRevision{
+		{Image: "ghcr.io/ele-a-be/hello:v1", Ref: "main", SHA: "sha1", DeployedAt: now},
+		{Image: "ghcr.io/ele-a-be/hello:v2", Ref: "main", SHA: "sha2", DeployedAt: now.Add(time.Hour)},
+	}
+	record := DeploymentRecord{
+		ID:        "dep_hello",
+		Repo:      "ele-a-be/hello",
+		Ref:       "main",
+		SHA:       "sha2",
+		Image:     "ghcr.io/ele-a-be/hello:v2",
+		Container: "old-container",
+		Host:      "hello.apps.test",
+		Port:      10000,
+		Kind:      "production",
+		Status:    "running",
+		Health:    "healthy",
+		Revisions: revisions,
+		CreatedAt: now,
+		UpdatedAt: now.Add(time.Hour),
+	}
+	if err := store.CreateDeployment(record); err != nil {
+		t.Fatalf("CreateDeployment: %v", err)
+	}
+	target, ok := rollbackTarget(record)
+	if !ok || target.Image != "ghcr.io/ele-a-be/hello:v1" || target.SHA != "sha1" || target.Ref != "main" {
+		t.Fatalf("rollbackTarget = %+v ok=%v", target, ok)
+	}
+
+	dm := newDeployManager(store, config{appsDomain: "apps.test", previewDomain: "preview.test"})
+	var calls [][]string
+	dm.runDocker = func(_ context.Context, args ...string) (string, error) {
+		calls = append(calls, dockerCall(args...))
+		return "", nil
+	}
+	dm.healthCheck = func(_ context.Context, _ int) error { return nil }
+	req := httptest.NewRequest(http.MethodPost, "/api/deployments/dep_hello/rollback", nil)
+	req.SetPathValue("id", "dep_hello")
+	rec := httptest.NewRecorder()
+	dm.handleRollbackDeployment(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rollback status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Deployment struct {
+			ID        string               `json:"id"`
+			Status    string               `json:"status"`
+			SHA       string               `json:"sha"`
+			Image     string               `json:"image"`
+			Revisions []DeploymentRevision `json:"revisions"`
+		} `json:"deployment"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.Deployment.Status != "running" || body.Deployment.SHA != "sha1" || body.Deployment.Image != "ghcr.io/ele-a-be/hello:v1" {
+		t.Fatalf("unexpected rollback response: %+v", body.Deployment)
+	}
+	if len(body.Deployment.Revisions) != 2 || body.Deployment.Revisions[0].SHA != "sha2" || body.Deployment.Revisions[1].SHA != "sha1" {
+		t.Fatalf("history after rollback should move v1 to active end: %+v", body.Deployment.Revisions)
+	}
+	if !hasCall(calls, "rm", "-f", "old-container") {
+		t.Fatalf("old container not removed after successful rollback: %v", calls)
+	}
+	stored := deploymentByID(t, store, "dep_hello")
+	if stored.SHA != "sha1" || stored.Image != "ghcr.io/ele-a-be/hello:v1" || stored.Health != "healthy" || len(stored.Revisions) != 2 {
+		t.Fatalf("stored rollback state wrong: %+v", stored)
+	}
+}
+
+func TestRollbackHandlerRejectsNoPreviousRevision(t *testing.T) {
+	store, err := newStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("newStore: %v", err)
+	}
+	now := time.Now().UTC()
+	record := DeploymentRecord{
+		ID: "dep_one", Repo: "ele-a-be/one", SHA: "sha1", Image: "ghcr.io/ele-a-be/one:v1",
+		Container: "one-container", Host: "one.apps.test", Port: 10000, Kind: "production",
+		Status: "running", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateDeployment(record); err != nil {
+		t.Fatalf("CreateDeployment: %v", err)
+	}
+	target, ok := rollbackTarget(record)
+	if ok || target.Image != "" {
+		t.Fatalf("legacy single-version record should have no rollback target: %+v ok=%v", target, ok)
+	}
+	dm := newDeployManager(store, config{appsDomain: "apps.test", previewDomain: "preview.test"})
+	req := httptest.NewRequest(http.MethodPost, "/api/deployments/dep_one/rollback", nil)
+	req.SetPathValue("id", "dep_one")
+	rec := httptest.NewRecorder()
+	dm.handleRollbackDeployment(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+
+	preview := DeploymentRecord{
+		ID: "dep_prev", Repo: "ele-a-be/one", Image: "ghcr.io/ele-a-be/one:v1", Container: "prev-container",
+		Host: "one-abc.preview.test", Port: 10001, Kind: "preview", Status: "running", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.CreateDeployment(preview); err != nil {
+		t.Fatalf("CreateDeployment preview: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/deployments/dep_prev/rollback", nil)
+	req.SetPathValue("id", "dep_prev")
+	rec = httptest.NewRecorder()
+	dm.handleRollbackDeployment(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("preview rollback status = %d, want 400", rec.Code)
 	}
 }

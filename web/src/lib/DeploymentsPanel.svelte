@@ -1,6 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  type Revision = {
+    image: string;
+    ref?: string;
+    sha?: string;
+    deployed_at: string;
+  };
+
   type Deployment = {
     id: string;
     repo: string;
@@ -17,6 +24,7 @@
     error?: string;
     health?: string;
     health_error?: string;
+    revisions?: Revision[];
     created_at: string;
   };
 
@@ -24,6 +32,7 @@
   let loading = $state(true);
   let error = $state('');
   let busyId = $state('');
+  let busyRollbackId = $state('');
 
   async function getJSON<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -56,6 +65,36 @@
     }
   }
 
+  async function rollback(id: string) {
+    busyRollbackId = id;
+    error = '';
+    try {
+      await getJSON(`/api/deployments/${id}/rollback`, { method: 'POST' });
+      await load();
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Unable to roll back deployment';
+    } finally {
+      busyRollbackId = '';
+    }
+  }
+
+  function previousRevision(deployment: Deployment): Revision | null {
+    if (deployment.kind !== 'production' || !deployment.revisions || deployment.revisions.length < 2) return null;
+    for (let i = deployment.revisions.length - 2; i >= 0; i--) {
+      const revision = deployment.revisions[i];
+      if (revision.image && (revision.image !== deployment.image || (revision.sha ?? '') !== (deployment.sha ?? ''))) {
+        return revision;
+      }
+    }
+    return null;
+  }
+
+  function revisionLabel(revision: Revision) {
+    if (revision.sha) return revision.sha.slice(0, 7);
+    const tag = revision.image.split(':').pop();
+    return tag || revision.image;
+  }
+
   function formatTime(iso: string) {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime())) return '';
@@ -83,7 +122,7 @@
         <span class="rounded-full border border-violet-400/20 bg-violet-400/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">Public · previews basic auth</span>
       </div>
       <p class="mt-1 text-xs leading-5 text-zinc-500">
-        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth and expire automatically after 72 hours; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails. Running production apps are probed every minute; unhealthy transitions and recoveries send Web Push and email alerts.
+        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth and expire automatically after 72 hours; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails. Running production apps are probed every minute; unhealthy transitions and recoveries send Web Push and email alerts. Production keeps the last 10 revisions so you can roll back explicitly.
       </p>
     </div>
     <span class="text-[11px] text-zinc-600">{deployments.length} active record{deployments.length === 1 ? '' : 's'}</span>
@@ -156,6 +195,18 @@
               {#if deployment.kind === 'preview' && deployment.preview_password}
                 <div class="mt-3 rounded-lg border border-white/6 bg-white/[0.02] px-3 py-2 font-mono text-[11px] text-zinc-400">
                   basic auth: <span class="text-zinc-200">{deployment.preview_user}</span> / <span class="text-zinc-200">{deployment.preview_password}</span>
+                </div>
+              {/if}
+              {#if previousRevision(deployment)}
+                <div class="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    onclick={() => rollback(deployment.id)}
+                    disabled={busyRollbackId === deployment.id}
+                    class="rounded-full border border-amber-300/20 bg-amber-300/10 px-3 py-1.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-300/15 disabled:opacity-50"
+                  >
+                    {busyRollbackId === deployment.id ? 'Rolling back…' : `Rollback to ${revisionLabel(previousRevision(deployment)!)}`}
+                  </button>
+                  <span class="text-[10px] text-zinc-600">{deployment.revisions?.length ?? 0} revisions</span>
                 </div>
               {/if}
             {/if}

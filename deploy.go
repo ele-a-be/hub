@@ -47,6 +47,7 @@ func (d *DeployManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 	mux.HandleFunc("GET /internal/caddy/ask", d.handleCaddyAsk)
 	mux.HandleFunc("GET /api/deployments", auth.RequireAuth(d.handleListDeployments))
 	mux.HandleFunc("DELETE /api/deployments/{id}", auth.RequireAuth(d.handleDeleteDeployment))
+	mux.HandleFunc("POST /api/deployments/{id}/rollback", auth.RequireAuth(d.handleRollbackDeployment))
 }
 
 // Run periodically removes expired preview deployments and prunes unused
@@ -212,6 +213,58 @@ func (d *DeployManager) handleDeleteDeployment(w http.ResponseWriter, r *http.Re
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+func (d *DeployManager) handleRollbackDeployment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var record *DeploymentRecord
+	for _, deployment := range d.store.ListDeployments() {
+		if deployment.ID == id {
+			copy := deployment
+			record = &copy
+			break
+		}
+	}
+	if record == nil {
+		writeError(w, http.StatusNotFound, "deployment not found")
+		return
+	}
+	if record.Kind != "production" || record.Status != "running" {
+		writeError(w, http.StatusBadRequest, "only running production deployments can be rolled back")
+		return
+	}
+	target, ok := rollbackTarget(*record)
+	if !ok {
+		writeError(w, http.StatusConflict, "no previous revision available")
+		return
+	}
+	updated, err := d.deployProduction(context.Background(), record.Repo, target.Ref, target.SHA, target.Image)
+	if err != nil {
+		log.Printf("deploy: rollback %s failed: %v", record.Host, err)
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error": "rollback failed",
+			"deployment": map[string]any{
+				"id":     record.ID,
+				"host":   record.Host,
+				"status": record.Status,
+				"error":  record.Error,
+			},
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deployment": map[string]any{
+			"id":        updated.ID,
+			"repo":      updated.Repo,
+			"host":      updated.Host,
+			"url":       "https://" + updated.Host,
+			"status":    updated.Status,
+			"kind":      updated.Kind,
+			"sha":       updated.SHA,
+			"image":     updated.Image,
+			"revisions": updated.Revisions,
+		},
+	})
+}
+
 func (d *DeployManager) deployToken() (string, error) {
 	raw, err := os.ReadFile(d.cfg.deployTokenFile)
 	if err != nil {
@@ -350,6 +403,58 @@ func productionLabel(repo string) string {
 	return label
 }
 
+const maxProductionRevisions = 10
+
+func sameRevision(a, b DeploymentRevision) bool {
+	return a.Image == b.Image && a.SHA == b.SHA
+}
+
+// productionHistory returns a copy of the record's revision history, seeding
+// the active image for production records persisted before history existed.
+func productionHistory(record DeploymentRecord) []DeploymentRevision {
+	history := append([]DeploymentRevision(nil), record.Revisions...)
+	if record.Kind == "production" && record.Status == "running" && record.Image != "" {
+		current := DeploymentRevision{Image: record.Image, Ref: record.Ref, SHA: record.SHA, DeployedAt: record.UpdatedAt}
+		for _, revision := range history {
+			if sameRevision(revision, current) {
+				return history
+			}
+		}
+		history = append(history, current)
+	}
+	return history
+}
+
+// appendRevision moves the revision to the end of the history (the active
+// version), avoids duplicates, and keeps at most maxProductionRevisions.
+func appendRevision(history []DeploymentRevision, revision DeploymentRevision) []DeploymentRevision {
+	filtered := make([]DeploymentRevision, 0, len(history)+1)
+	for _, existing := range history {
+		if sameRevision(existing, revision) {
+			continue
+		}
+		filtered = append(filtered, existing)
+	}
+	filtered = append(filtered, revision)
+	if len(filtered) > maxProductionRevisions {
+		filtered = filtered[len(filtered)-maxProductionRevisions:]
+	}
+	return filtered
+}
+
+// rollbackTarget returns the most recent revision that differs from the
+// currently active record image/SHA.
+func rollbackTarget(record DeploymentRecord) (DeploymentRevision, bool) {
+	current := DeploymentRevision{Image: record.Image, SHA: record.SHA}
+	history := productionHistory(record)
+	for i := len(history) - 1; i >= 0; i-- {
+		if history[i].Image != "" && !sameRevision(history[i], current) {
+			return history[i], true
+		}
+	}
+	return DeploymentRevision{}, false
+}
+
 func allocatePort(deployments []DeploymentRecord) int {
 	used := map[int]bool{}
 	for _, deployment := range deployments {
@@ -458,9 +563,16 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 		return fail(fmt.Errorf("health check: %w", err))
 	}
 
+	revision := DeploymentRevision{
+		Image:      image,
+		Ref:        truncate(ref, 120),
+		SHA:        truncate(sha, 64),
+		DeployedAt: time.Now().UTC(),
+	}
 	var updated DeploymentRecord
 	var err error
 	if existing != nil {
+		history := appendRevision(productionHistory(*existing), revision)
 		updated, err = d.store.UpdateDeployment(id, func(r *DeploymentRecord) error {
 			r.Image = image
 			r.Ref = truncate(ref, 120)
@@ -474,6 +586,7 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 			r.Error = ""
 			r.Health = "healthy"
 			r.HealthError = ""
+			r.Revisions = history
 			return nil
 		})
 	} else {
@@ -483,6 +596,7 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 			r.Error = ""
 			r.Health = "healthy"
 			r.HealthError = ""
+			r.Revisions = []DeploymentRevision{revision}
 			return nil
 		})
 	}

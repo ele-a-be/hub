@@ -68,24 +68,32 @@ type TaskRecord struct {
 	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
 }
 
+type DeploymentRevision struct {
+	Image      string    `json:"image"`
+	Ref        string    `json:"ref,omitempty"`
+	SHA        string    `json:"sha,omitempty"`
+	DeployedAt time.Time `json:"deployed_at"`
+}
+
 type DeploymentRecord struct {
-	ID              string    `json:"id"`
-	Repo            string    `json:"repo"`
-	Ref             string    `json:"ref,omitempty"`
-	SHA             string    `json:"sha,omitempty"`
-	Image           string    `json:"image"`
-	Container       string    `json:"container"`
-	Host            string    `json:"host"`
-	Port            int       `json:"port"`
-	Kind            string    `json:"kind"`
-	PreviewUser     string    `json:"preview_user,omitempty"`
-	PreviewPassword string    `json:"preview_password,omitempty"`
-	Status          string    `json:"status"`
-	Error           string    `json:"error,omitempty"`
-	Health          string    `json:"health,omitempty"`
-	HealthError     string    `json:"health_error,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID              string               `json:"id"`
+	Repo            string               `json:"repo"`
+	Ref             string               `json:"ref,omitempty"`
+	SHA             string               `json:"sha,omitempty"`
+	Image           string               `json:"image"`
+	Container       string               `json:"container"`
+	Host            string               `json:"host"`
+	Port            int                  `json:"port"`
+	Kind            string               `json:"kind"`
+	PreviewUser     string               `json:"preview_user,omitempty"`
+	PreviewPassword string               `json:"preview_password,omitempty"`
+	Status          string               `json:"status"`
+	Error           string               `json:"error,omitempty"`
+	Health          string               `json:"health,omitempty"`
+	HealthError     string               `json:"health_error,omitempty"`
+	Revisions       []DeploymentRevision `json:"revisions,omitempty"`
+	CreatedAt       time.Time            `json:"created_at"`
+	UpdatedAt       time.Time            `json:"updated_at"`
 }
 
 type persistentState struct {

@@ -4,9 +4,17 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.10.0)
+## Current slice (v0.11.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Production revision history and explicit rollback**: successful
+  production deploys keep the last 10 distinct revisions (`revisions` on the
+  deployment record; legacy records are seeded with their active image on the
+  next deploy). `POST /api/deployments/{id}/rollback` (admin passkey session)
+  redeploys the most recent different revision through the same blue/green
+  flow, moving it to the active end of history; failures leave the active
+  record/container untouched. The deployments panel shows a rollback button
+  with the previous revision label and the revision count.
 - **Production health monitoring**: every `HUB_HEALTH_INTERVAL_SECONDS`
   (default 60) the Hub probes `http://127.0.0.1:<port>/healthz` for running
   production deployments. After `HUB_HEALTH_FAILURE_THRESHOLD` (default 2)
