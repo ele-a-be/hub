@@ -102,27 +102,64 @@
     }
   }
 
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function errorMessage(error: unknown) {
+    return error instanceof Error ? error.message : 'unavailable';
+  }
+
+  function scheduleRetry() {
+    if (retryTimer !== null) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (auth?.authenticated) void refreshData();
+    }, 3000);
+  }
+
   async function refreshData() {
     if (!auth?.authenticated) return;
-    try {
-      const [nextOverview, nextUsage, pushInfo] = await Promise.all([
-        getJSON<Overview>('/api/overview'),
-        getJSON<Usage>('/api/usage'),
-        getJSON<{ public_key: string; subscriptions: number }>('/api/push/key'),
-      ]);
-      overview = nextOverview;
-      usage = nextUsage;
+    const [overviewResult, usageResult, pushResult] = await Promise.allSettled([
+      getJSON<Overview>('/api/overview'),
+      getJSON<Usage>('/api/usage'),
+      getJSON<{ public_key: string; subscriptions: number }>('/api/push/key'),
+    ]);
+    let updated = false;
+    if (overviewResult.status === 'fulfilled') {
+      overview = overviewResult.value;
       overviewError = null;
-      usageError = null;
-      pushCount = pushInfo.subscriptions;
-      lastUpdated = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'unavailable';
+      updated = true;
+    } else {
+      const message = errorMessage(overviewResult.reason);
       if (message === 'authentication_required') {
         await loadAuth();
         return;
       }
       overviewError = message;
+      scheduleRetry();
+    }
+    if (usageResult.status === 'fulfilled') {
+      usage = usageResult.value;
+      usageError = null;
+      updated = true;
+    } else {
+      const message = errorMessage(usageResult.reason);
+      if (message === 'authentication_required') {
+        await loadAuth();
+        return;
+      }
+      usageError = message;
+    }
+    if (pushResult.status === 'fulfilled') {
+      pushCount = pushResult.value.subscriptions;
+    } else {
+      const message = errorMessage(pushResult.reason);
+      if (message === 'authentication_required') {
+        await loadAuth();
+        return;
+      }
+    }
+    if (updated) {
+      lastUpdated = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
   }
 
@@ -287,7 +324,10 @@
     const timer = setInterval(() => {
       if (auth?.authenticated) void refreshData();
     }, 15000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      if (retryTimer !== null) clearTimeout(retryTimer);
+    };
   });
 </script>
 
@@ -359,7 +399,7 @@
               {overview?.host.hostname ?? 'vps1'} · Tailscale only
             </span>
             <span class="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400">
-              v{overview?.meta.version ?? '0.1.0'}
+              v{overview?.meta.version ?? '…'}
             </span>
           </div>
           <div>

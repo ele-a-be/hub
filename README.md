@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.15.1)
+## Current slice (v0.15.2)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- Dashboard resilience: `/api/usage` caches successful upstream replies for
+  60 s and serves cached data up to 15 min on upstream failures so multiple
+  tabs do not trigger 502 storms; the Svelte app loads overview, usage and
+  push independently (`Promise.allSettled`), keeps previous values on
+  transient errors, retries a failed overview after 3 s, and no longer reports
+  a usage/push error as an Overview network error or shows a fake `0.1.0`
+  version fallback.
 - GitHub App manifest fix: `default_events` only includes
   `push`, `pull_request`, `workflow_run`; `installation` and
   `installation_repositories` are rejected by GitHub's manifest validator

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -337,41 +338,67 @@ func main() {
 	}
 }
 
-func handleUsage(w http.ResponseWriter, r *http.Request, cfg config) {
+var usageCache struct {
+	mu   sync.Mutex
+	at   time.Time
+	data *usageResponse
+}
+
+func fetchOpenCodeUsage(ctx context.Context, cfg config) (usageResponse, int, string) {
 	key, err := readSecret(cfg.secretsDir, "opencode_go_service_key")
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "OpenCode service key is not available")
-		return
+		return usageResponse{}, http.StatusServiceUnavailable, "OpenCode service key is not available"
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://opencode.ai/inference/go/v1/usage", nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "unable to build usage request")
-		return
+		return usageResponse{}, http.StatusInternalServerError, "unable to build usage request"
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("User-Agent", "ele-a-be-hub/"+version)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "OpenCode usage endpoint is unreachable")
-		return
+		return usageResponse{}, http.StatusBadGateway, "OpenCode usage endpoint is unreachable"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("OpenCode usage returned HTTP %d", resp.StatusCode))
-		return
+		return usageResponse{}, http.StatusBadGateway, fmt.Sprintf("OpenCode usage returned HTTP %d", resp.StatusCode)
 	}
 	var parsed openCodeUsage
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&parsed); err != nil {
-		writeError(w, http.StatusBadGateway, "OpenCode usage response was not valid JSON")
-		return
+		return usageResponse{}, http.StatusBadGateway, "OpenCode usage response was not valid JSON"
 	}
-	writeJSON(w, http.StatusOK, usageResponse{
+	return usageResponse{
 		Rolling: parsed.Usage.Rolling,
 		Weekly:  parsed.Usage.Weekly,
 		Monthly: parsed.Usage.Monthly,
-	})
+	}, http.StatusOK, ""
+}
+
+func handleUsage(w http.ResponseWriter, r *http.Request, cfg config) {
+	// Multiple open tabs poll this endpoint every 15 s; cache upstream replies
+	// briefly so we do not trigger upstream rate limits (HTTP 502 storms).
+	usageCache.mu.Lock()
+	defer usageCache.mu.Unlock()
+	if usageCache.data != nil && time.Since(usageCache.at) < 60*time.Second {
+		writeJSON(w, http.StatusOK, *usageCache.data)
+		return
+	}
+	data, status, message := fetchOpenCodeUsage(r.Context(), cfg)
+	if message != "" {
+		if usageCache.data != nil && time.Since(usageCache.at) < 15*time.Minute {
+			log.Printf("hub: usage upstream failed (%s); serving cached value", message)
+			writeJSON(w, http.StatusOK, *usageCache.data)
+			return
+		}
+		writeError(w, status, message)
+		return
+	}
+	cached := data
+	usageCache.data = &cached
+	usageCache.at = time.Now()
+	writeJSON(w, http.StatusOK, data)
 }
 
 func handleEmailTest(w http.ResponseWriter, r *http.Request, cfg config) {
