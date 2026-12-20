@@ -65,6 +65,9 @@ type config struct {
 	deployOIDCAudience        string
 	deployOIDCIssuer          string
 	deployOIDCJWKSURL         string
+	githubAppFile             string
+	githubAPIBase             string
+	githubWebhookURL          string
 }
 
 type hostInfo struct {
@@ -154,6 +157,9 @@ func main() {
 		deployOIDCAudience:        env("HUB_DEPLOY_OIDC_AUDIENCE", "ele-a-be-hub"),
 		deployOIDCIssuer:          env("HUB_DEPLOY_OIDC_ISSUER", "https://token.actions.githubusercontent.com"),
 		deployOIDCJWKSURL:         env("HUB_DEPLOY_OIDC_JWKS_URL", "https://token.actions.githubusercontent.com/.well-known/jwks"),
+		githubAppFile:             env("HUB_GITHUB_APP_FILE", "/var/lib/hub/github-app.json"),
+		githubAPIBase:             env("HUB_GITHUB_API_BASE", "https://api.github.com"),
+		githubWebhookURL:          env("HUB_GITHUB_WEBHOOK_URL", "https://deploy.ele-a-be.com/api/github/webhook"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -186,6 +192,10 @@ func main() {
 	}
 	health := newHealthMonitor(store, pushes, cfg)
 	deploys.notify = health.sendAlert
+	githubApp, err := newGitHubAppService(store, cfg)
+	if err != nil {
+		log.Fatalf("hub: github app: %v", err)
+	}
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -204,6 +214,7 @@ func main() {
 	pushes.registerRoutes(mux, auth)
 	tasks.registerRoutes(mux, auth)
 	kb.registerRoutes(mux, auth)
+	githubApp.registerRoutes(mux, auth)
 	deploys.registerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
@@ -287,7 +298,7 @@ func main() {
 	}
 	deployServer := &http.Server{
 		Addr:              cfg.deployAddr,
-		Handler:           deploys.deployHandler(kb),
+		Handler:           deploys.deployHandler(kb, githubApp),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      5 * time.Minute,

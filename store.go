@@ -105,6 +105,7 @@ type persistentState struct {
 	PushSubscriptions []PushSubscriptionRecord `json:"push_subscriptions"`
 	Tasks             []TaskRecord             `json:"tasks"`
 	Deployments       []DeploymentRecord       `json:"deployments"`
+	GitHubEvents      []GitHubEventRecord      `json:"github_events,omitempty"`
 	VAPIDPublicKey    string                   `json:"vapid_public_key"`
 	VAPIDPrivateKey   string                   `json:"vapid_private_key"`
 }
@@ -476,6 +477,24 @@ func (s *Store) DeleteDeployment(id string) error {
 		}
 	}
 	return errors.New("deployment not found")
+}
+
+func (s *Store) AddGitHubEvent(record GitHubEventRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.data.GitHubEvents = append([]GitHubEventRecord{record}, s.data.GitHubEvents...)
+	if len(s.data.GitHubEvents) > 100 {
+		s.data.GitHubEvents = s.data.GitHubEvents[:100]
+	}
+	return s.saveLocked()
+}
+
+func (s *Store) ListGitHubEvents() []GitHubEventRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]GitHubEventRecord, len(s.data.GitHubEvents))
+	copy(out, s.data.GitHubEvents)
+	return out
 }
 
 func bytesEqual(a, b []byte) bool {

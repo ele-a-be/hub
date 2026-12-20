@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.14.0)
+## Current slice (v0.15.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **GitHub App integration**: manifest creation flow (`POST /api/github/app/manifest`,
+  `GET /github/app/callback`) stores App credentials in
+  `/var/lib/hub/github-app.json` mode 0600; public `POST /api/github/webhook`
+  on the deploy listener verifies HMAC-SHA256 signatures and records the last
+  100 push/pull_request/workflow_run/installation events in state; admin APIs
+  `GET /api/github/status` and `GET /api/github/events` feed the new GitHub
+  App panel (create button, install/settings links, recent events).
 - **Deploy API hardening**: GitHub Actions OIDC authentication on the public
   deploy listener (issuer `https://token.actions.githubusercontent.com`,
   audience `ele-a-be-hub`, RS256 JWKS cached; repository claim must match the

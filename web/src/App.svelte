@@ -4,6 +4,7 @@
   import TasksPanel from './lib/TasksPanel.svelte';
   import AppsPanel from './lib/AppsPanel.svelte';
   import DeploymentsPanel from './lib/DeploymentsPanel.svelte';
+  import GitHubPanel from './lib/GitHubPanel.svelte';
   import KnowledgePanel from './lib/KnowledgePanel.svelte';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './lib/webauthn';
 
@@ -582,6 +583,8 @@
       <AppsPanel />
 
       <DeploymentsPanel />
+
+      <GitHubPanel />
 
       <TasksPanel />
 
