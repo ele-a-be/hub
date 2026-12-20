@@ -40,6 +40,57 @@ func (d *DeployManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 	mux.HandleFunc("DELETE /api/deployments/{id}", auth.RequireAuth(d.handleDeleteDeployment))
 }
 
+// Run periodically removes expired preview deployments and prunes unused
+// Docker images. It is safe to run alongside the deploy API; persistence is
+// serialized by the Store.
+func (d *DeployManager) Run(ctx context.Context) {
+	interval := time.Duration(d.cfg.cleanupIntervalSeconds) * time.Second
+	if interval < time.Second {
+		interval = 10 * time.Minute
+	}
+	d.cleanup(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			d.cleanup(ctx)
+		}
+	}
+}
+
+func (d *DeployManager) cleanup(parent context.Context) {
+	ttl := time.Duration(d.cfg.previewTTLHours) * time.Hour
+	if ttl < 0 {
+		ttl = 72 * time.Hour
+	}
+	now := time.Now().UTC()
+	removed := 0
+	for _, deployment := range d.store.ListDeployments() {
+		if deployment.Kind != "preview" || now.Sub(deployment.CreatedAt) < ttl {
+			continue
+		}
+		cleanupCtx, cancel := context.WithTimeout(parent, 30*time.Second)
+		if deployment.Container != "" {
+			_, _ = d.docker(cleanupCtx, "rm", "-f", deployment.Container)
+		}
+		cancel()
+		if err := d.store.DeleteDeployment(deployment.ID); err == nil {
+			removed++
+			log.Printf("deploy: removed expired preview %s (%s, age %s)", deployment.ID, deployment.Host, now.Sub(deployment.CreatedAt).Round(time.Minute))
+		}
+	}
+	pruneCtx, cancel := context.WithTimeout(parent, 90*time.Second)
+	defer cancel()
+	if output, err := d.docker(pruneCtx, "image", "prune", "-af", "--filter", "until=24h"); err != nil {
+		log.Printf("deploy: image prune: %v", err)
+	} else if removed > 0 && output != "" {
+		log.Printf("deploy: cleanup finished (removed %d previews)", removed)
+	}
+}
+
 func (d *DeployManager) deployHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/deployments/preview", d.handleDeployPreview)

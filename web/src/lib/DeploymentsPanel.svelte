@@ -81,7 +81,7 @@
         <span class="rounded-full border border-violet-400/20 bg-violet-400/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">Public · previews basic auth</span>
       </div>
       <p class="mt-1 text-xs leading-5 text-zinc-500">
-        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails.
+        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth and expire automatically after 72 hours; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails.
       </p>
     </div>
     <span class="text-[11px] text-zinc-600">{deployments.length} active record{deployments.length === 1 ? '' : 's'}</span>

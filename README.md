@@ -4,9 +4,14 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.6.0)
+## Current slice (v0.7.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Preview cleanup**: every `HUB_CLEANUP_INTERVAL_SECONDS` (default 600) the
+  deploy manager removes preview deployments older than
+  `HUB_PREVIEW_TTL_HOURS` (default 72), kills their containers, deletes their
+  records and prunes unused Docker images (`docker image prune -af --filter until=24h`).
+  Production deployments are never removed by the TTL job.
 - **Production deployments**: `POST /api/deployments/production` on the deploy
   listener (same Bearer token) targets `<repo>.apps.ele-a-be.com` and uses a
   blue/green replacement: the new container starts on a fresh port while the

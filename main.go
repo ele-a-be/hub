@@ -49,6 +49,8 @@ type config struct {
 	deployTokenFile         string
 	previewDomain           string
 	appsDomain              string
+	previewTTLHours         int
+	cleanupIntervalSeconds  int
 }
 
 type hostInfo struct {
@@ -122,6 +124,8 @@ func main() {
 		deployTokenFile:         env("HUB_DEPLOY_TOKEN_FILE", "/run/secrets/hub_deploy_token"),
 		previewDomain:           env("HUB_PREVIEW_DOMAIN", "preview.ele-a-be.com"),
 		appsDomain:              env("HUB_APPS_DOMAIN", "apps.ele-a-be.com"),
+		previewTTLHours:         envInt("HUB_PREVIEW_TTL_HOURS", 72),
+		cleanupIntervalSeconds:  envInt("HUB_CLEANUP_INTERVAL_SECONDS", 600),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -250,6 +254,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go tasks.Run(ctx)
+	go deploys.Run(ctx)
 	go func() {
 		log.Printf("hub proxy listening on %s (preview=%s, apps=%s)", cfg.proxyAddr, cfg.previewDomain, cfg.appsDomain)
 		if err := proxyServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -435,6 +440,15 @@ func readSecret(dir, name string) (string, error) {
 func env(key, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 		return value
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil {
+			return parsed
+		}
 	}
 	return fallback
 }
