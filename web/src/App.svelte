@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import AuthScreen from './lib/AuthScreen.svelte';
   import TasksPanel from './lib/TasksPanel.svelte';
+  import DeploymentsPanel from './lib/DeploymentsPanel.svelte';
   import KnowledgePanel from './lib/KnowledgePanel.svelte';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './lib/webauthn';
 
@@ -577,6 +578,8 @@
         </article>
       </section>
 
+      <DeploymentsPanel />
+
       <TasksPanel />
 
       <KnowledgePanel />
@@ -591,8 +594,8 @@
         </div>
         <div class="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {#each [
-            ['Previews', 'branch deployments on the VPS'],
             ['App factory', 'templates, auto-merge and production deploys'],
+            ['Knowledge capture', 'automatic ingest, lint and MCP'],
             ['Android lab', 'Redmi device gateway and emulator tests'],
             ['Observability', 'alerts, metrics and release health'],
           ] as [name, description]}

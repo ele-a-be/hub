@@ -1,0 +1,403 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+type DeployManager struct {
+	store *Store
+	cfg   config
+}
+
+var (
+	ghcrImagePattern = regexp.MustCompile(`^ghcr\.io/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?::[A-Za-z0-9._-]+|@sha256:[a-f0-9]{64})$`)
+	repoPattern      = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	labelPattern     = regexp.MustCompile(`[^a-z0-9-]+`)
+)
+
+func newDeployManager(store *Store, cfg config) *DeployManager {
+	return &DeployManager{store: store, cfg: cfg}
+}
+
+func (d *DeployManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
+	mux.HandleFunc("GET /internal/caddy/ask", d.handleCaddyAsk)
+	mux.HandleFunc("GET /api/deployments", auth.RequireAuth(d.handleListDeployments))
+	mux.HandleFunc("DELETE /api/deployments/{id}", auth.RequireAuth(d.handleDeleteDeployment))
+}
+
+func (d *DeployManager) deployHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/deployments/preview", d.handleDeployPreview)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	return logRequests(mux)
+}
+
+func (d *DeployManager) proxyHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if parsed, _, err := net.SplitHostPort(host); err == nil {
+			host = parsed
+		}
+		host = strings.ToLower(strings.TrimSuffix(host, "."))
+		var target *DeploymentRecord
+		for _, deployment := range d.store.ListDeployments() {
+			if deployment.Host == host && deployment.Status == "running" {
+				copy := deployment
+				target = &copy
+				break
+			}
+		}
+		if target == nil {
+			http.Error(w, "deployment not found", http.StatusNotFound)
+			return
+		}
+		if target.Kind == "preview" && target.PreviewPassword != "" {
+			user, pass, ok := r.BasicAuth()
+			if !ok ||
+				subtle.ConstantTimeCompare([]byte(user), []byte(target.PreviewUser)) != 1 ||
+				subtle.ConstantTimeCompare([]byte(pass), []byte(target.PreviewPassword)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="preview", charset="UTF-8"`)
+				http.Error(w, "authentication required", http.StatusUnauthorized)
+				return
+			}
+			r.Header.Del("Authorization")
+		}
+		upstream := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", target.Port)}
+		proxy := httputil.NewSingleHostReverseProxy(upstream)
+		proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+			log.Printf("deploy: proxy %s -> port %d: %v", host, target.Port, err)
+			http.Error(w, "application unavailable", http.StatusBadGateway)
+		}
+		r.Header.Set("X-Forwarded-Host", host)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		proxy.ServeHTTP(w, r)
+	})
+}
+
+func (d *DeployManager) handleCaddyAsk(w http.ResponseWriter, r *http.Request) {
+	domain := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("domain")))
+	if domain == "" {
+		http.Error(w, "missing domain", http.StatusBadRequest)
+		return
+	}
+	for _, deployment := range d.store.ListDeployments() {
+		if deployment.Host == domain && deployment.Status == "running" {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+	}
+	http.Error(w, "unknown host", http.StatusForbidden)
+}
+
+func (d *DeployManager) handleListDeployments(w http.ResponseWriter, _ *http.Request) {
+	deployments := d.store.ListDeployments()
+	sort.SliceStable(deployments, func(i, j int) bool { return deployments[i].CreatedAt.After(deployments[j].CreatedAt) })
+	type deploymentView struct {
+		DeploymentRecord
+		URL string `json:"url"`
+	}
+	out := make([]deploymentView, 0, len(deployments))
+	for _, deployment := range deployments {
+		out = append(out, deploymentView{DeploymentRecord: deployment, URL: "https://" + deployment.Host})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployments": out})
+}
+
+func (d *DeployManager) handleDeleteDeployment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var container string
+	found := false
+	for _, deployment := range d.store.ListDeployments() {
+		if deployment.ID == id {
+			container = deployment.Container
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeError(w, http.StatusNotFound, "deployment not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if container != "" {
+		_, _ = d.docker(ctx, "rm", "-f", container)
+	}
+	if err := d.store.DeleteDeployment(id); err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to delete deployment")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (d *DeployManager) deployToken() (string, error) {
+	raw, err := os.ReadFile(d.cfg.deployTokenFile)
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("empty deploy token")
+	}
+	return token, nil
+}
+
+func (d *DeployManager) handleDeployPreview(w http.ResponseWriter, r *http.Request) {
+	expected, err := d.deployToken()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, "deploy token is not configured")
+		return
+	}
+	header := strings.TrimSpace(r.Header.Get("Authorization"))
+	const prefix = "Bearer "
+	if !strings.HasPrefix(header, prefix) ||
+		subtle.ConstantTimeCompare([]byte(strings.TrimSpace(strings.TrimPrefix(header, prefix))), []byte(expected)) != 1 {
+		writeError(w, http.StatusUnauthorized, "invalid deploy token")
+		return
+	}
+	var req struct {
+		Repo  string `json:"repo"`
+		Ref   string `json:"ref"`
+		SHA   string `json:"sha"`
+		Image string `json:"image"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid deployment payload")
+		return
+	}
+	req.Repo = strings.TrimSpace(req.Repo)
+	req.Ref = strings.TrimSpace(req.Ref)
+	req.SHA = strings.TrimSpace(req.SHA)
+	req.Image = strings.TrimSpace(req.Image)
+	if !repoPattern.MatchString(req.Repo) {
+		writeError(w, http.StatusBadRequest, "repo must look like owner/name")
+		return
+	}
+	if !ghcrImagePattern.MatchString(req.Image) {
+		writeError(w, http.StatusBadRequest, "image must be a pinned ghcr.io owner/name reference")
+		return
+	}
+	record, err := d.deployPreview(context.Background(), req.Repo, req.Ref, req.SHA, req.Image)
+	if err != nil {
+		log.Printf("deploy: preview %s failed: %v", req.Repo, err)
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"error":      "deployment failed",
+			"deployment": map[string]any{"id": record.ID, "host": record.Host, "status": record.Status, "error": record.Error},
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"deployment": map[string]any{
+			"id":     record.ID,
+			"repo":   record.Repo,
+			"host":   record.Host,
+			"url":    "https://" + record.Host,
+			"status": record.Status,
+		},
+	})
+}
+
+func previewLabel(repo, sha, ref string) string {
+	name := repo
+	if index := strings.LastIndex(repo, "/"); index >= 0 {
+		name = repo[index+1:]
+	}
+	suffix := sha
+	if len(suffix) > 7 {
+		suffix = suffix[:7]
+	}
+	if suffix == "" {
+		suffix = ref
+	}
+	if suffix == "" {
+		suffix = randomToken(4)
+	}
+	label := strings.ToLower(name + "-" + suffix)
+	label = labelPattern.ReplaceAllString(label, "-")
+	label = strings.Trim(label, "-")
+	if len(label) > 60 {
+		label = strings.Trim(label[:60], "-")
+	}
+	if label == "" {
+		label = "app-" + strings.ToLower(randomToken(4))
+	}
+	return label
+}
+
+func (d *DeployManager) deployPreview(parent context.Context, repo, ref, sha, image string) (DeploymentRecord, error) {
+	ctx, cancel := context.WithTimeout(parent, 4*time.Minute)
+	defer cancel()
+	label := previewLabel(repo, sha, ref)
+	deployments := d.store.ListDeployments()
+	host := label + "." + d.cfg.previewDomain
+	var existing *DeploymentRecord
+	for i := range deployments {
+		if deployments[i].Host == host {
+			copy := deployments[i]
+			existing = &copy
+			break
+		}
+	}
+	usedPorts := map[int]bool{}
+	for _, deployment := range deployments {
+		usedPorts[deployment.Port] = true
+	}
+	now := time.Now().UTC()
+	var record DeploymentRecord
+	if existing != nil {
+		record = *existing
+		record.Image = image
+		record.Ref = truncate(ref, 120)
+		record.SHA = truncate(sha, 64)
+		record.Status = "deploying"
+		record.Error = ""
+		updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+			r.Image = image
+			r.Ref = record.Ref
+			r.SHA = record.SHA
+			r.Status = "deploying"
+			r.Error = ""
+			return nil
+		})
+		if err != nil {
+			return record, err
+		}
+		record = updated
+	} else {
+		port := 0
+		for candidate := 10000; candidate < 19999; candidate++ {
+			if !usedPorts[candidate] {
+				port = candidate
+				break
+			}
+		}
+		if port == 0 {
+			return record, fmt.Errorf("no free preview ports")
+		}
+		id := "dep_" + randomToken(9)
+		record = DeploymentRecord{
+			ID:              id,
+			Repo:            repo,
+			Ref:             truncate(ref, 120),
+			SHA:             truncate(sha, 64),
+			Image:           image,
+			Container:       "ea-" + id,
+			Host:            host,
+			Port:            port,
+			Kind:            "preview",
+			PreviewUser:     "preview",
+			PreviewPassword: randomToken(12),
+			Status:          "deploying",
+			CreatedAt:       now,
+			UpdatedAt:       now,
+		}
+		if err := d.store.CreateDeployment(record); err != nil {
+			return record, err
+		}
+	}
+
+	fail := func(err error) (DeploymentRecord, error) {
+		updated, updateErr := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+			r.Status = "failed"
+			r.Error = truncate(err.Error(), 1000)
+			return nil
+		})
+		if updateErr == nil {
+			record = updated
+		}
+		return record, err
+	}
+
+	if _, err := d.docker(ctx, "rm", "-f", record.Container); err != nil {
+		// A missing old container is fine.
+		_ = err
+	}
+	if _, err := d.docker(ctx, "pull", image); err != nil {
+		return fail(fmt.Errorf("pull image: %w", err))
+	}
+	if _, err := d.docker(ctx,
+		"run", "-d",
+		"--name", record.Container,
+		"--restart", "unless-stopped",
+		"--memory", "192m",
+		"--memory-swap", "256m",
+		"--cpus", "0.5",
+		"-p", fmt.Sprintf("127.0.0.1:%d:8080", record.Port),
+		"-e", "PORT=8080",
+		"-e", "APP_ENV=preview",
+		image,
+	); err != nil {
+		return fail(fmt.Errorf("start container: %w", err))
+	}
+	if err := waitHealthy(ctx, record.Port); err != nil {
+		return fail(fmt.Errorf("health check: %w", err))
+	}
+	updated, err := d.store.UpdateDeployment(record.ID, func(r *DeploymentRecord) error {
+		r.Status = "running"
+		r.Error = ""
+		return nil
+	})
+	if err != nil {
+		return record, err
+	}
+	log.Printf("deploy: preview %s running at https://%s (port %d, image %s)", updated.ID, updated.Host, updated.Port, updated.Image)
+	return updated, nil
+}
+
+func waitHealthy(ctx context.Context, port int) error {
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/healthz", port)
+	var lastErr error
+	for attempt := 0; attempt < 30; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				return nil
+			}
+			lastErr = fmt.Errorf("health endpoint returned HTTP %d", resp.StatusCode)
+		} else {
+			lastErr = err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("application did not become healthy")
+	}
+	return lastErr
+}
+
+func (d *DeployManager) docker(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("docker %s: %s", args[0], truncate(strings.TrimSpace(string(output)), 500))
+	}
+	return strings.TrimSpace(string(output)), nil
+}

@@ -68,12 +68,31 @@ type TaskRecord struct {
 	FinishedAt  *time.Time          `json:"finished_at,omitempty"`
 }
 
+type DeploymentRecord struct {
+	ID              string    `json:"id"`
+	Repo            string    `json:"repo"`
+	Ref             string    `json:"ref,omitempty"`
+	SHA             string    `json:"sha,omitempty"`
+	Image           string    `json:"image"`
+	Container       string    `json:"container"`
+	Host            string    `json:"host"`
+	Port            int       `json:"port"`
+	Kind            string    `json:"kind"`
+	PreviewUser     string    `json:"preview_user,omitempty"`
+	PreviewPassword string    `json:"preview_password,omitempty"`
+	Status          string    `json:"status"`
+	Error           string    `json:"error,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
 type persistentState struct {
 	UserHandle        string                   `json:"user_handle"`
 	Credentials       []CredentialRecord       `json:"credentials"`
 	Sessions          map[string]SessionRecord `json:"sessions"`
 	PushSubscriptions []PushSubscriptionRecord `json:"push_subscriptions"`
 	Tasks             []TaskRecord             `json:"tasks"`
+	Deployments       []DeploymentRecord       `json:"deployments"`
 	VAPIDPublicKey    string                   `json:"vapid_public_key"`
 	VAPIDPrivateKey   string                   `json:"vapid_private_key"`
 }
@@ -107,6 +126,9 @@ func newStore(dataDir string) (*Store, error) {
 	}
 	if s.data.Tasks == nil {
 		s.data.Tasks = []TaskRecord{}
+	}
+	if s.data.Deployments == nil {
+		s.data.Deployments = []DeploymentRecord{}
 	}
 	changed := false
 	if s.data.UserHandle == "" {
@@ -387,6 +409,57 @@ func cloneTask(task TaskRecord) TaskRecord {
 		out.FinishedAt = &t
 	}
 	return out
+}
+
+func (s *Store) CreateDeployment(record DeploymentRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.data.Deployments {
+		if existing.ID == record.ID {
+			return errors.New("deployment already exists")
+		}
+	}
+	s.data.Deployments = append(s.data.Deployments, record)
+	return s.saveLocked()
+}
+
+func (s *Store) ListDeployments() []DeploymentRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]DeploymentRecord, len(s.data.Deployments))
+	copy(out, s.data.Deployments)
+	return out
+}
+
+func (s *Store) UpdateDeployment(id string, mutate func(*DeploymentRecord) error) (DeploymentRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.data.Deployments {
+		if s.data.Deployments[i].ID != id {
+			continue
+		}
+		if err := mutate(&s.data.Deployments[i]); err != nil {
+			return DeploymentRecord{}, err
+		}
+		s.data.Deployments[i].UpdatedAt = time.Now().UTC()
+		if err := s.saveLocked(); err != nil {
+			return DeploymentRecord{}, err
+		}
+		return s.data.Deployments[i], nil
+	}
+	return DeploymentRecord{}, errors.New("deployment not found")
+}
+
+func (s *Store) DeleteDeployment(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, record := range s.data.Deployments {
+		if record.ID == id {
+			s.data.Deployments = append(s.data.Deployments[:i], s.data.Deployments[i+1:]...)
+			return s.saveLocked()
+		}
+	}
+	return errors.New("deployment not found")
 }
 
 func bytesEqual(a, b []byte) bool {

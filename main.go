@@ -44,6 +44,11 @@ type config struct {
 	workerTowerURL          string
 	workerTowerPasswordFile string
 	knowledgeDir            string
+	proxyAddr               string
+	deployAddr              string
+	deployTokenFile         string
+	previewDomain           string
+	appsDomain              string
 }
 
 type hostInfo struct {
@@ -111,7 +116,12 @@ func main() {
 
 		workerTowerURL:          env("HUB_WORKER_TOWER_URL", "http://100.82.145.15:4096"),
 		workerTowerPasswordFile: env("HUB_WORKER_TOWER_PASSWORD_FILE", "/run/secrets/tower_worker_opencode_password"),
-		knowledgeDir:            env("HUB_KNOWLEDGE_DIR", "/var/lib/knowledge"),
+		knowledgeDir:            env("HUB_KNOWLEDGE_DIR", "/var/lib/knowledge/repo"),
+		proxyAddr:               env("HUB_PROXY_ADDR", "127.0.0.1:8081"),
+		deployAddr:              env("HUB_DEPLOY_ADDR", "127.0.0.1:8082"),
+		deployTokenFile:         env("HUB_DEPLOY_TOKEN_FILE", "/run/secrets/hub_deploy_token"),
+		previewDomain:           env("HUB_PREVIEW_DOMAIN", "preview.ele-a-be.com"),
+		appsDomain:              env("HUB_APPS_DOMAIN", "apps.ele-a-be.com"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -128,6 +138,7 @@ func main() {
 	})
 	tasks := newTaskManager(store, workers, pushes, cfg)
 	kb := newKnowledgeBase(cfg.knowledgeDir)
+	deploys := newDeployManager(store, cfg)
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -146,6 +157,7 @@ func main() {
 	pushes.registerRoutes(mux, auth)
 	tasks.registerRoutes(mux, auth)
 	kb.registerRoutes(mux, auth)
+	deploys.registerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
 		if err != nil {
@@ -218,14 +230,45 @@ func main() {
 		IdleTimeout:       90 * time.Second,
 	}
 
+	proxyServer := &http.Server{
+		Addr:              cfg.proxyAddr,
+		Handler:           deploys.proxyHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       90 * time.Second,
+	}
+	deployServer := &http.Server{
+		Addr:              cfg.deployAddr,
+		Handler:           deploys.deployHandler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       20 * time.Second,
+		WriteTimeout:      5 * time.Minute,
+		IdleTimeout:       90 * time.Second,
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go tasks.Run(ctx)
+	go func() {
+		log.Printf("hub proxy listening on %s (preview=%s, apps=%s)", cfg.proxyAddr, cfg.previewDomain, cfg.appsDomain)
+		if err := proxyServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("hub: proxy server: %v", err)
+		}
+	}()
+	go func() {
+		log.Printf("hub deploy API listening on %s", cfg.deployAddr)
+		if err := deployServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("hub: deploy server: %v", err)
+		}
+	}()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
+		_ = proxyServer.Shutdown(shutdownCtx)
+		_ = deployServer.Shutdown(shutdownCtx)
 	}()
 
 	log.Printf("hub %s listening on %s (env=%s, from=%s)", version, cfg.addr, cfg.environment, cfg.fromEmail)

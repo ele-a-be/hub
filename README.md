@@ -4,9 +4,19 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.4.0)
+## Current slice (v0.5.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Previews & deployments**: authenticated deploy API on
+  `HUB_DEPLOY_ADDR` (`POST /api/deployments/preview`, Bearer token from
+  `HUB_DEPLOY_TOKEN_FILE`) pulls a pinned `ghcr.io` image, starts a Docker
+  container on a private port with memory/CPU limits, waits for `/healthz`,
+  and returns `https://<repo>-<sha>.<previewDomain>`. The proxy listener on
+  `HUB_PROXY_ADDR` dispatches by Host, enforces per-preview basic auth, and
+  Caddy terminates TLS with on-demand certificates (`/internal/caddy/ask`
+  allows known running hosts). Admin API: `GET /api/deployments`,
+  `DELETE /api/deployments/{id}`; UI: **Previews & deployments** panel with
+  open/delete, status, credentials and errors.
 - **Knowledge base (OKF v0.3)**: reads the bundle at `HUB_KNOWLEDGE_DIR`
   (default `/var/lib/knowledge`, synced from the private `ele-a-be/knowledge`
   repo), indexes concepts in memory, exposes `GET /api/kb/search` (weighted
