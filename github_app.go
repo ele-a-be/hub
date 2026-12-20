@@ -160,12 +160,13 @@ func (s *githubAppService) buildManifest() (map[string]any, string) {
 			"actions":       "read",
 			"checks":        "read",
 		},
+		// installation/installation_repositories are not accepted here by
+		// GitHub's manifest validator; GitHub delivers them without being
+		// listed as default_events and the webhook handler still handles them.
 		"default_events": []string{
 			"push",
 			"pull_request",
 			"workflow_run",
-			"installation",
-			"installation_repositories",
 		},
 	}
 	state := randomToken(16)
