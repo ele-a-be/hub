@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.7.0)
+## Current slice (v0.8.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Knowledge base automation**: `GET /api/kb/lint` (admin session) validates
+  frontmatter, required metadata, internal Markdown links, project index
+  coverage, log headings and obvious accidental secrets; the Knowledge panel
+  shows a lint badge with expandable issues. `POST /api/kb/mcp` on the deploy
+  listener is a token-authenticated (Bearer `kb_mcp_token`) read-only MCP
+  server over Streamable HTTP exposing `kb_search`, `kb_get`, `kb_list` and
+  `kb_lint` tools for worker agents.
 - **Preview cleanup**: every `HUB_CLEANUP_INTERVAL_SECONDS` (default 600) the
   deploy manager removes preview deployments older than
   `HUB_PREVIEW_TTL_HOURS` (default 72), kills their containers, deletes their

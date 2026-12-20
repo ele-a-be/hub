@@ -51,9 +51,21 @@ func newKnowledgeBase(dir string) *KnowledgeBase {
 	return &KnowledgeBase{dir: dir}
 }
 
+type kbSearchResponse struct {
+	Query   string           `json:"query"`
+	Results []kbSearchResult `json:"results"`
+	Total   int              `json:"total"`
+	Types   []kbTypeCount    `json:"types"`
+}
+
 func (kb *KnowledgeBase) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 	mux.HandleFunc("GET /api/kb/search", auth.RequireAuth(kb.handleSearch))
 	mux.HandleFunc("GET /api/kb/concepts/{id...}", auth.RequireAuth(kb.handleConcept))
+	mux.HandleFunc("GET /api/kb/lint", auth.RequireAuth(kb.handleLint))
+}
+
+func (kb *KnowledgeBase) handleLint(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, lintKnowledgeBase(kb.dir))
 }
 
 func (kb *KnowledgeBase) load() (map[string]kbConcept, error) {
@@ -230,25 +242,15 @@ func parseTags(value string) []string {
 	return out
 }
 
-func (kb *KnowledgeBase) handleSearch(w http.ResponseWriter, r *http.Request) {
+func (kb *KnowledgeBase) search(query, typeFilter string, limit int) (kbSearchResponse, error) {
 	concepts, err := kb.load()
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"query":   r.URL.Query().Get("q"),
-			"results": []kbSearchResult{},
-			"total":   0,
-			"types":   []kbTypeCount{},
-			"error":   "knowledge base is not available yet",
-		})
-		return
+		return kbSearchResponse{Query: query, Results: []kbSearchResult{}, Types: []kbTypeCount{}}, err
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	typeFilter := strings.TrimSpace(r.URL.Query().Get("type"))
-	limit := 20
-	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
-		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 && parsed < 100 {
-			limit = parsed
-		}
+	query = strings.TrimSpace(query)
+	typeFilter = strings.TrimSpace(typeFilter)
+	if limit <= 0 || limit > 100 {
+		limit = 20
 	}
 	terms := strings.Fields(strings.ToLower(query))
 	typeCounts := map[string]int{}
@@ -316,12 +318,30 @@ func (kb *KnowledgeBase) handleSearch(w http.ResponseWriter, r *http.Request) {
 		types = append(types, kbTypeCount{Type: name, Count: count})
 	}
 	sort.Slice(types, func(i, j int) bool { return types[i].Type < types[j].Type })
-	writeJSON(w, http.StatusOK, map[string]any{
-		"query":   query,
-		"results": results,
-		"total":   total,
-		"types":   types,
-	})
+	return kbSearchResponse{Query: query, Results: results, Total: total, Types: types}, nil
+}
+
+func (kb *KnowledgeBase) handleSearch(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query().Get("q")
+	typeFilter := r.URL.Query().Get("type")
+	limit := 20
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 && parsed < 100 {
+			limit = parsed
+		}
+	}
+	response, err := kb.search(query, typeFilter, limit)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"query":   query,
+			"results": []kbSearchResult{},
+			"total":   0,
+			"types":   []kbTypeCount{},
+			"error":   "knowledge base is not available yet",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (kb *KnowledgeBase) handleConcept(w http.ResponseWriter, r *http.Request) {

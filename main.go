@@ -51,6 +51,7 @@ type config struct {
 	appsDomain              string
 	previewTTLHours         int
 	cleanupIntervalSeconds  int
+	kbMcpTokenFile          string
 }
 
 type hostInfo struct {
@@ -126,6 +127,7 @@ func main() {
 		appsDomain:              env("HUB_APPS_DOMAIN", "apps.ele-a-be.com"),
 		previewTTLHours:         envInt("HUB_PREVIEW_TTL_HOURS", 72),
 		cleanupIntervalSeconds:  envInt("HUB_CLEANUP_INTERVAL_SECONDS", 600),
+		kbMcpTokenFile:          env("HUB_KB_MCP_TOKEN_FILE", "/run/secrets/kb_mcp_token"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -244,7 +246,7 @@ func main() {
 	}
 	deployServer := &http.Server{
 		Addr:              cfg.deployAddr,
-		Handler:           deploys.deployHandler(),
+		Handler:           deploys.deployHandler(kb),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      5 * time.Minute,

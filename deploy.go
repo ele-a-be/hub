@@ -91,10 +91,13 @@ func (d *DeployManager) cleanup(parent context.Context) {
 	}
 }
 
-func (d *DeployManager) deployHandler() http.Handler {
+func (d *DeployManager) deployHandler(kb *KnowledgeBase) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/deployments/preview", d.handleDeployPreview)
 	mux.HandleFunc("POST /api/deployments/production", d.handleDeployProduction)
+	if kb != nil {
+		mux.HandleFunc("POST /api/kb/mcp", kb.mcpHandler(d.cfg))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
