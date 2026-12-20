@@ -52,6 +52,8 @@ type config struct {
 	previewTTLHours         int
 	cleanupIntervalSeconds  int
 	kbMcpTokenFile          string
+	healthIntervalSeconds   int
+	healthFailureThreshold  int
 }
 
 type hostInfo struct {
@@ -128,6 +130,8 @@ func main() {
 		previewTTLHours:         envInt("HUB_PREVIEW_TTL_HOURS", 72),
 		cleanupIntervalSeconds:  envInt("HUB_CLEANUP_INTERVAL_SECONDS", 600),
 		kbMcpTokenFile:          env("HUB_KB_MCP_TOKEN_FILE", "/run/secrets/kb_mcp_token"),
+		healthIntervalSeconds:   envInt("HUB_HEALTH_INTERVAL_SECONDS", 60),
+		healthFailureThreshold:  envInt("HUB_HEALTH_FAILURE_THRESHOLD", 2),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -145,6 +149,7 @@ func main() {
 	tasks := newTaskManager(store, workers, pushes, cfg)
 	kb := newKnowledgeBase(cfg.knowledgeDir)
 	deploys := newDeployManager(store, cfg)
+	health := newHealthMonitor(store, pushes, cfg)
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -257,6 +262,7 @@ func main() {
 	defer stop()
 	go tasks.Run(ctx)
 	go deploys.Run(ctx)
+	go health.Run(ctx)
 	go func() {
 		log.Printf("hub proxy listening on %s (preview=%s, apps=%s)", cfg.proxyAddr, cfg.previewDomain, cfg.appsDomain)
 		if err := proxyServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

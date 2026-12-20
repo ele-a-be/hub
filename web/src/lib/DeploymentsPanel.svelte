@@ -15,6 +15,8 @@
     preview_password?: string;
     status: string;
     error?: string;
+    health?: string;
+    health_error?: string;
     created_at: string;
   };
 
@@ -81,7 +83,7 @@
         <span class="rounded-full border border-violet-400/20 bg-violet-400/10 px-2.5 py-0.5 text-[11px] font-medium text-violet-300">Public · previews basic auth</span>
       </div>
       <p class="mt-1 text-xs leading-5 text-zinc-500">
-        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth and expire automatically after 72 hours; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails.
+        Every push publishes an immutable container image and runs it on a local port. Previews live under preview.ele-a-be.com behind basic auth and expire automatically after 72 hours; main deploys to the app's production host under apps.ele-a-be.com with blue/green replacement and automatic rollback when the new healthcheck fails. Running production apps are probed every minute; unhealthy transitions and recoveries send Web Push and email alerts.
       </p>
     </div>
     <span class="text-[11px] text-zinc-600">{deployments.length} active record{deployments.length === 1 ? '' : 's'}</span>
@@ -113,6 +115,12 @@
                   <span class={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${deployment.kind === 'production' ? 'border-violet-400/25 bg-violet-400/10 text-violet-300' : 'border-white/10 bg-white/5 text-zinc-400'}`}>
                     {deployment.kind === 'production' ? 'production' : 'preview'}
                   </span>
+                  {#if deployment.kind === 'production' && deployment.status === 'running'}
+                    <span class={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${deployment.health === 'healthy' ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300' : deployment.health === 'unhealthy' ? 'border-rose-400/25 bg-rose-400/10 text-rose-300' : 'border-white/10 bg-white/5 text-zinc-400'}`}>
+                      <span class={`h-1.5 w-1.5 rounded-full ${deployment.health === 'healthy' ? 'bg-emerald-400' : deployment.health === 'unhealthy' ? 'bg-rose-400' : 'bg-zinc-500'}`}></span>
+                      {deployment.health || 'checking'}
+                    </span>
+                  {/if}
                   <span class="font-mono text-[10px] text-zinc-600">{deployment.repo}{deployment.sha ? `@${deployment.sha.slice(0, 7)}` : ''}</span>
                 </div>
                 <p class="mt-2 truncate font-mono text-xs text-zinc-200">{deployment.host}</p>
@@ -128,6 +136,9 @@
 
             {#if deployment.error}
               <p class="mt-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-[11px] leading-5 text-rose-200">{deployment.error}</p>
+            {/if}
+            {#if deployment.kind === 'production' && deployment.health === 'unhealthy' && deployment.health_error}
+              <p class="mt-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-[11px] leading-5 text-rose-200">{deployment.health_error}</p>
             {/if}
 
             {#if deployment.status === 'running'}

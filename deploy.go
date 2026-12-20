@@ -472,6 +472,8 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 			r.PreviewPassword = ""
 			r.Status = "running"
 			r.Error = ""
+			r.Health = "healthy"
+			r.HealthError = ""
 			return nil
 		})
 	} else {
@@ -479,6 +481,8 @@ func (d *DeployManager) deployProduction(parent context.Context, repo, ref, sha,
 			r.Container = newContainer
 			r.Status = "running"
 			r.Error = ""
+			r.Health = "healthy"
+			r.HealthError = ""
 			return nil
 		})
 	}

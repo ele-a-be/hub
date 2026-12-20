@@ -82,6 +82,8 @@ type DeploymentRecord struct {
 	PreviewPassword string    `json:"preview_password,omitempty"`
 	Status          string    `json:"status"`
 	Error           string    `json:"error,omitempty"`
+	Health          string    `json:"health,omitempty"`
+	HealthError     string    `json:"health_error,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 }

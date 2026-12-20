@@ -4,9 +4,16 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.9.0)
+## Current slice (v0.10.0)
 
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
+- **Production health monitoring**: every `HUB_HEALTH_INTERVAL_SECONDS`
+  (default 60) the Hub probes `http://127.0.0.1:<port>/healthz` for running
+  production deployments. After `HUB_HEALTH_FAILURE_THRESHOLD` (default 2)
+  consecutive failures the record becomes `health: unhealthy` and Web Push +
+  email alerts are sent; recovery sets `health: healthy` and sends a recovery
+  notification. The deployments panel shows health badges/errors; previews
+  are not monitored.
 - **True blue/green production deploys**: the existing production record now
   stays active and routed while the replacement container pulls, starts and
   passes `/healthz` on a fresh port. Only after that does the record switch,

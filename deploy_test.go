@@ -89,7 +89,7 @@ func TestDeployProductionSwitchesAfterHealthy(t *testing.T) {
 	if healthPort != 10001 {
 		t.Fatalf("health check not called on expected port, got %d", healthPort)
 	}
-	if updated.ID != old.ID || updated.Status != "running" || updated.Image != "ghcr.io/ele-a-be/hello:new" || updated.SHA != "newsha" || updated.Port != 10001 || updated.Container == old.Container {
+	if updated.ID != old.ID || updated.Status != "running" || updated.Image != "ghcr.io/ele-a-be/hello:new" || updated.SHA != "newsha" || updated.Port != 10001 || updated.Container == old.Container || updated.Health != "healthy" || updated.HealthError != "" {
 		t.Fatalf("unexpected updated record: %+v", updated)
 	}
 	stored := store.ListDeployments()
