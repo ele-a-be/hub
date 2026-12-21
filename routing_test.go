@@ -22,12 +22,12 @@ func TestTaskIsLight(t *testing.T) {
 		task TaskRecord
 		want bool
 	}{
-		{"auto generic", TaskRecord{Directory: "/home/lucas"}, true},
-		{"auto legacy empty class", TaskRecord{Directory: "/home/lucas", WorkerClass: ""}, true},
-		{"auto repo", TaskRecord{Directory: "/home/lucas/hello"}, false},
-		{"explicit light", TaskRecord{Directory: "/home/lucas/hello", WorkerClass: "light"}, true},
-		{"explicit heavy", TaskRecord{Directory: "/home/lucas", WorkerClass: "heavy"}, false},
-		{"case insensitive", TaskRecord{Directory: "/home/lucas/hello", WorkerClass: "LIGHT"}, true},
+		{"auto generic", TaskRecord{Directory: workspaceRoot}, true},
+		{"auto legacy empty class", TaskRecord{Directory: workspaceRoot, WorkerClass: ""}, true},
+		{"auto repo", TaskRecord{Directory: "/home/lucas/ele-a-be/hello"}, false},
+		{"explicit light", TaskRecord{Directory: "/home/lucas/ele-a-be/hello", WorkerClass: "light"}, true},
+		{"explicit heavy", TaskRecord{Directory: workspaceRoot, WorkerClass: "heavy"}, false},
+		{"case insensitive", TaskRecord{Directory: "/home/lucas/ele-a-be/hello", WorkerClass: "LIGHT"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,73 +54,73 @@ func TestPickWorkerRoutingPreferenceAndGates(t *testing.T) {
 	}{
 		{
 			"light prefers vps",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			allOnline, noneBusy, good, "vps-local",
 		},
 		{
 			"explicit light generic prefers vps",
-			TaskRecord{Directory: "/home/lucas", WorkerClass: "light"},
+			TaskRecord{Directory: workspaceRoot, WorkerClass: "light"},
 			allOnline, noneBusy, good, "vps-local",
 		},
 		{
 			"light low memory falls back to tower",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			allOnline, noneBusy, hostResources{AvailableMB: 600, Load1: 0.1}, "tower-worker",
 		},
 		{
 			"light high load falls back to tower",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			allOnline, noneBusy, hostResources{AvailableMB: 1200, Load1: 1.6}, "tower-worker",
 		},
 		{
 			"light vps offline goes to tower",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			map[string]bool{"vps-local": false, "tower-worker": true, "laptop": true}, noneBusy, good, "tower-worker",
 		},
 		{
 			"light vps and tower offline goes to laptop",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			map[string]bool{"vps-local": false, "tower-worker": false, "laptop": true}, noneBusy,
 			hostResources{AvailableMB: 600, Load1: 0.1}, "laptop",
 		},
 		{
 			"light repo path skips vps even when resources allow",
-			TaskRecord{Directory: "/home/lucas/knowledge", WorkerClass: "light"},
+			TaskRecord{Directory: "/home/lucas/ele-a-be/knowledge", WorkerClass: "light"},
 			allOnline, noneBusy, good, "tower-worker",
 		},
 		{
 			"heavy repo prefers tower over vps",
-			TaskRecord{Directory: "/home/lucas/hello"},
+			TaskRecord{Directory: "/home/lucas/ele-a-be/hello"},
 			allOnline, noneBusy, good, "tower-worker",
 		},
 		{
 			"explicit heavy generic skips vps",
-			TaskRecord{Directory: "/home/lucas", WorkerClass: "heavy"},
+			TaskRecord{Directory: workspaceRoot, WorkerClass: "heavy"},
 			allOnline, noneBusy, good, "tower-worker",
 		},
 		{
 			"heavy tower offline falls back to laptop",
-			TaskRecord{Directory: "/home/lucas/hello"},
+			TaskRecord{Directory: "/home/lucas/ele-a-be/hello"},
 			map[string]bool{"vps-local": true, "tower-worker": false, "laptop": true}, noneBusy, good, "laptop",
 		},
 		{
 			"busy vps moves to tower",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			allOnline, map[string]bool{"vps-local": true}, good, "tower-worker",
 		},
 		{
 			"busy vps and tower moves to laptop",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			allOnline, map[string]bool{"vps-local": true, "tower-worker": true}, good, "laptop",
 		},
 		{
 			"all busy queues",
-			TaskRecord{Directory: "/home/lucas"},
+			TaskRecord{Directory: workspaceRoot},
 			allOnline, map[string]bool{"vps-local": true, "tower-worker": true, "laptop": true}, good, "",
 		},
 		{
 			"all offline queues",
-			TaskRecord{Directory: "/home/lucas/hello"},
+			TaskRecord{Directory: "/home/lucas/ele-a-be/hello"},
 			map[string]bool{}, noneBusy, good, "",
 		},
 	}
@@ -135,8 +135,8 @@ func TestPickWorkerRoutingPreferenceAndGates(t *testing.T) {
 
 func TestWorkerAvailableForQueuedNotification(t *testing.T) {
 	manager := &TaskManager{workers: routingWorkerManager()}
-	lightTask := TaskRecord{Directory: "/home/lucas"}
-	heavyTask := TaskRecord{Directory: "/home/lucas/hello"}
+	lightTask := TaskRecord{Directory: workspaceRoot}
+	heavyTask := TaskRecord{Directory: "/home/lucas/ele-a-be/hello"}
 	lowResources := hostResources{AvailableMB: 500, Load1: 0.1}
 	good := hostResources{AvailableMB: 1000, Load1: 0.1}
 
@@ -173,7 +173,7 @@ func TestHandleCreateTaskParsesWorkerClass(t *testing.T) {
 		{"anything", "auto"},
 	}
 	for _, tc := range cases {
-		body := `{"title":"routing test","prompt":"reply ok","directory":"/home/lucas","worker_class":"` + tc.input + `"}`
+		body := `{"title":"routing test","prompt":"reply ok","directory":"/home/lucas/ele-a-be","worker_class":"` + tc.input + `"}`
 		req := httptest.NewRequest(http.MethodPost, "/api/tasks", strings.NewReader(body))
 		rec := httptest.NewRecorder()
 		manager.handleCreateTask(rec, req)

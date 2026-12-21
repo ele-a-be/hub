@@ -91,7 +91,7 @@ func (kb *KnowledgeBase) handleMCPMethod(method string, rawParams json.RawMessag
 				"name":    "ele-a-be-knowledge",
 				"version": version,
 			},
-			"instructions": "Read-only access to the ele-a-be OFK v0.3 knowledge base. Search concepts before starting work and fetch the full concept when a result is relevant. To record durable knowledge, edit the knowledge git repository on the worker (/home/lucas/knowledge), run scripts/kb_lint.py, commit and push to main.",
+			"instructions": "Read-only access to the ele-a-be OFK v0.3 knowledge base. Search concepts before starting work and fetch the full concept when a result is relevant. To record durable knowledge, edit the knowledge git repository on the worker (/home/lucas/ele-a-be/knowledge), run scripts/kb_lint.py, commit and push to main.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil

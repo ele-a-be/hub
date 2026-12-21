@@ -54,6 +54,11 @@ type githubAppService struct {
 	mu          sync.RWMutex
 	credentials *githubAppCredentials
 	states      map[string]time.Time
+
+	apiMu           sync.Mutex
+	installationID  int64
+	appPermissions  map[string]string
+	installationTok map[string]cachedInstallationToken
 }
 
 func newGitHubAppService(store *Store, cfg config) (*githubAppService, error) {
@@ -63,8 +68,9 @@ func newGitHubAppService(store *Store, cfg config) (*githubAppService, error) {
 		apiBase:    strings.TrimRight(cfg.githubAPIBase, "/"),
 		githubBase: "https://github.com",
 		filePath:   cfg.githubAppFile,
-		client:     &http.Client{Timeout: 15 * time.Second},
-		states:     map[string]time.Time{},
+		client:          &http.Client{Timeout: 15 * time.Second},
+		states:          map[string]time.Time{},
+		installationTok: map[string]cachedInstallationToken{},
 	}
 	raw, err := os.ReadFile(service.filePath)
 	if err != nil {
@@ -154,11 +160,13 @@ func (s *githubAppService) buildManifest() (map[string]any, string) {
 		"redirect_url": strings.TrimRight(s.cfg.origin, "/") + "/github/app/callback",
 		"public":       false,
 		"default_permissions": map[string]string{
-			"contents":      "read",
-			"metadata":      "read",
-			"pull_requests": "read",
-			"actions":       "read",
-			"checks":        "read",
+			"contents":       "write",
+			"metadata":       "read",
+			"pull_requests":  "write",
+			"actions":        "read",
+			"checks":         "read",
+			"workflows":      "write",
+			"administration": "write",
 		},
 		// installation/installation_repositories are not accepted here by
 		// GitHub's manifest validator; GitHub delivers them without being

@@ -479,7 +479,7 @@
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 class="text-sm font-medium text-white">OpenCode Go</h2>
-              <p class="mt-1 text-xs text-zinc-500">Shared model allowance · DeepSeek V4 Pro + V4.1 Flash</p>
+              <p class="mt-1 text-xs text-zinc-500">Shared model allowance · DeepSeek V4.1 Flash · max reasoning</p>
             </div>
             {#if usage}
               <span class="rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300">

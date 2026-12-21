@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"path"
 	"reflect"
 	"sort"
@@ -17,6 +18,7 @@ type TaskManager struct {
 	store   *Store
 	workers *WorkerManager
 	pushes  *pushService
+	github  *githubAppService
 	cfg     config
 
 	resources   func() hostResources
@@ -26,10 +28,12 @@ type TaskManager struct {
 type taskRequest struct {
 	Title       string `json:"title"`
 	Prompt      string `json:"prompt"`
+	Repo        string `json:"repo"`
 	Directory   string `json:"directory"`
 	Model       string `json:"model"`
 	Agent       string `json:"agent"`
 	WorkerClass string `json:"worker_class"`
+	FromPlanID  string `json:"from_plan_id"`
 }
 
 type openCodeMessage struct {
@@ -47,11 +51,12 @@ type openCodeMessage struct {
 	} `json:"time"`
 }
 
-func newTaskManager(store *Store, workers *WorkerManager, pushes *pushService, cfg config) *TaskManager {
+func newTaskManager(store *Store, workers *WorkerManager, pushes *pushService, github *githubAppService, cfg config) *TaskManager {
 	manager := &TaskManager{
 		store:     store,
 		workers:   workers,
 		pushes:    pushes,
+		github:    github,
 		cfg:       cfg,
 		resources: readHostResources,
 	}
@@ -60,12 +65,16 @@ func newTaskManager(store *Store, workers *WorkerManager, pushes *pushService, c
 }
 
 func (m *TaskManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
+	mux.HandleFunc("GET /api/repos", auth.RequireAuth(m.handleListRepos))
+	mux.HandleFunc("POST /api/repos", auth.RequireAuth(m.handleCreateRepo))
 	mux.HandleFunc("GET /api/workers", auth.RequireAuth(m.handleWorkers))
 	mux.HandleFunc("GET /api/tasks", auth.RequireAuth(m.handleListTasks))
 	mux.HandleFunc("POST /api/tasks", auth.RequireAuth(m.handleCreateTask))
 	mux.HandleFunc("GET /api/tasks/{id}", auth.RequireAuth(m.handleGetTask))
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", auth.RequireAuth(m.handleCancelTask))
 	mux.HandleFunc("POST /api/tasks/{id}/permissions/{requestID}", auth.RequireAuth(m.handlePermissionReply))
+	mux.HandleFunc("POST /api/tasks/{id}/form/reply", auth.RequireAuth(m.handleFormReply))
+	mux.HandleFunc("POST /api/tasks/{id}/form/cancel", auth.RequireAuth(m.handleFormCancel))
 }
 
 func (m *TaskManager) Run(ctx context.Context) {
@@ -84,6 +93,10 @@ func (m *TaskManager) Run(ctx context.Context) {
 	}
 }
 
+func taskActive(status string) bool {
+	return status == "running" || status == "waiting"
+}
+
 func (m *TaskManager) tick(ctx context.Context) {
 	statuses := m.workers.CheckAll(ctx)
 	online := map[string]bool{}
@@ -95,13 +108,38 @@ func (m *TaskManager) tick(ctx context.Context) {
 
 	busyWorkers := map[string]bool{}
 	for _, task := range tasks {
-		if task.Status == "running" || task.Status == "waiting" {
-			if task.WorkerID != "" {
-				busyWorkers[task.WorkerID] = true
-			}
-			if task.SessionID != "" && online[task.WorkerID] {
+		if !taskActive(task.Status) {
+			continue
+		}
+		if task.WorkerID != "" {
+			busyWorkers[task.WorkerID] = true
+		}
+		if task.WorkerID == "" {
+			continue
+		}
+		workerOnline := online[task.WorkerID]
+		needsWorker := task.Stage == "" || task.Stage == "fixing" || task.Stage == "review" || task.Stage == "kb" || task.PendingForm != nil
+		switch {
+		case task.Stage == "" || task.Stage == "fixing":
+			if workerOnline && task.SessionID != "" {
 				m.pollTask(ctx, task)
 			}
+		case task.PendingForm != nil:
+			if workerOnline {
+				m.pollTask(ctx, task)
+			}
+		default:
+			if needsWorker && !workerOnline {
+				continue
+			}
+			m.pollAutomation(ctx, task)
+		}
+		if workerOnline && task.Repo != "" && task.StartedAt != nil && (task.LastTokenAt == nil || time.Since(*task.LastTokenAt) > 30*time.Minute) {
+			refreshCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			if err := m.refreshTaskToken(refreshCtx, task); err != nil {
+				log.Printf("tasks: token refresh %s: %v", task.ID, err)
+			}
+			cancel()
 		}
 	}
 
@@ -152,24 +190,56 @@ func (m *TaskManager) workerAvailableFor(task TaskRecord, online map[string]bool
 	return false
 }
 
-func modelRef(profile string) map[string]string {
-	switch profile {
-	case "pro":
-		return map[string]string{"id": "deepseek-v4-pro", "providerID": "opencode-go"}
-	default:
-		return map[string]string{"id": "deepseek-v4.1-flash", "providerID": "opencode-go"}
+// modelRef always uses DeepSeek V4.1 Flash with the maximum reasoning variant.
+// The OpenCode Go account does not have access to DeepSeek V4 Pro.
+func modelRef(_ string) map[string]string {
+	return map[string]string{
+		"id":         "deepseek-v4.1-flash",
+		"providerID": "opencode-go",
+		"variant":    "max",
 	}
 }
 
 func (m *TaskManager) startTask(ctx context.Context, task TaskRecord, workerID string) {
-	log.Printf("tasks: starting %s on %s (model=%s agent=%s dir=%s)", task.ID, workerID, task.Model, task.Agent, task.Directory)
+	log.Printf("tasks: starting %s on %s (model=%s agent=%s dir=%s repo=%s)", task.ID, workerID, task.Model, task.Agent, task.Directory, task.Repo)
 	agent := task.Agent
 	if agent == "" {
 		agent = "build"
 	}
+	prepCtx, prepCancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	info, err := m.ensureWorkspace(prepCtx, task, workerID)
+	prepCancel()
+	if err != nil {
+		m.failTask(task.ID, "prepare workspace: "+err.Error())
+		return
+	}
+	task.Directory = info.Directory
+	if info.Branch != "" {
+		task.Branch = info.Branch
+	}
+	now := time.Now().UTC()
+	updated, err := m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
+		t.WorkerID = workerID
+		t.Directory = task.Directory
+		if task.Branch != "" {
+			t.Branch = task.Branch
+		}
+		t.Status = "running"
+		t.Stage = ""
+		t.Error = ""
+		t.StartedAt = &now
+		t.StageStartedAt = &now
+		t.LastTokenAt = &now
+		return nil
+	})
+	if err != nil {
+		log.Printf("tasks: update before start: %v", err)
+		return
+	}
+	task = updated
 	payload := map[string]any{
 		"title":    task.Title,
-		"model":    modelRef(task.Model),
+		"model":    modelRef("flash"),
 		"agent":    agent,
 		"location": map[string]string{"directory": task.Directory},
 	}
@@ -187,21 +257,17 @@ func (m *TaskManager) startTask(ctx context.Context, task TaskRecord, workerID s
 		m.failTask(task.ID, "create session: unexpected worker response")
 		return
 	}
-	now := time.Now().UTC()
 	_, err = m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
-		t.WorkerID = workerID
 		t.SessionID = created.Data.ID
-		t.Status = "running"
-		t.Error = ""
-		t.StartedAt = &now
 		return nil
 	})
 	if err != nil {
 		log.Printf("tasks: update after create: %v", err)
 		return
 	}
+	prompt := buildTaskPrompt(task, m.store.ListRepos(), m.cfg)
 	_, err = m.workers.request(ctx, workerID, http.MethodPost, "/api/session/"+created.Data.ID+"/prompt", map[string]any{
-		"text": task.Prompt,
+		"text": prompt,
 	})
 	if err != nil {
 		m.failTask(task.ID, "send prompt: "+err.Error())
@@ -227,19 +293,32 @@ func (m *TaskManager) failTask(id, message string) {
 	m.notify(updated, "Task failed")
 }
 
-func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
-	rawMessages, err := m.workers.request(ctx, task.WorkerID, http.MethodGet, "/api/session/"+task.SessionID+"/message?limit=100", nil)
+type sessionMessageSnapshot struct {
+	Messages         []openCodeMessage
+	Transcript       []TaskMessage
+	Summary          string
+	Last             *openCodeMessage
+	Idle             bool
+	Outcome          string
+	ErrorText        string
+	PendingFormInfos []formInfo
+}
+
+func (m *TaskManager) fetchSessionSnapshot(ctx context.Context, workerID, sessionID, agent string) (sessionMessageSnapshot, error) {
+	snapshot := sessionMessageSnapshot{}
+	rawMessages, err := m.workers.request(ctx, workerID, http.MethodGet, "/api/session/"+sessionID+"/message?limit=100", nil)
 	if err != nil {
-		return
+		return snapshot, err
 	}
 	var messageResponse struct {
 		Data []openCodeMessage `json:"data"`
 	}
 	if err := json.Unmarshal(rawMessages, &messageResponse); err != nil {
-		return
+		return snapshot, err
 	}
 	messages := messageResponse.Data
 	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Time.Created < messages[j].Time.Created })
+	snapshot.Messages = messages
 
 	transcript := make([]TaskMessage, 0, len(messages))
 	summary := ""
@@ -259,7 +338,7 @@ func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
 			}
 			text := strings.Join(parts, "\n")
 			if text != "" {
-				summary = truncate(text, 4000)
+				summary = truncate(text, 12000)
 				transcript = append(transcript, TaskMessage{Role: "assistant", Text: truncate(text, 4000), Time: time.UnixMilli(message.Time.Created).UTC()})
 			}
 		}
@@ -267,6 +346,39 @@ func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
 	if len(transcript) > 30 {
 		transcript = transcript[len(transcript)-30:]
 	}
+	snapshot.Transcript = transcript
+	snapshot.Summary = summary
+	if len(messages) > 0 {
+		last := messages[len(messages)-1]
+		snapshot.Last = &last
+		if last.Type == "idle" {
+			snapshot.Idle = true
+			snapshot.Outcome = last.Outcome
+			if last.Outcome != "succeeded" {
+				snapshot.ErrorText = "session ended with outcome: " + last.Outcome
+				if message := errorString(last.Error); message != "" {
+					snapshot.ErrorText = message
+				}
+			}
+		}
+	}
+	if agent == "plan" {
+		if forms, err := m.fetchSessionForms(ctx, workerID, sessionID); err == nil {
+			snapshot.PendingFormInfos = forms
+		}
+	}
+	return snapshot, nil
+}
+
+func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
+	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.SessionID, task.Agent)
+	if err != nil {
+		return
+	}
+	messages := snapshot.Messages
+	transcript := snapshot.Transcript
+	summary := snapshot.Summary
+	errorText := snapshot.ErrorText
 
 	pending := []PendingPermission{}
 	if len(messages) > 0 && messages[len(messages)-1].Type != "idle" {
@@ -282,41 +394,65 @@ func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
 	}
 
 	status := "running"
-	errorText := ""
-	if len(messages) > 0 {
-		last := messages[len(messages)-1]
-		if last.Type == "idle" {
-			if last.Outcome == "succeeded" {
-				status = "completed"
-			} else {
-				status = "failed"
-				errorText = "session ended with outcome: " + last.Outcome
-				if message := errorString(last.Error); message != "" {
-					errorText = message
-				}
-			}
+	if snapshot.Idle {
+		if snapshot.Outcome == "succeeded" {
+			status = "completed"
+		} else {
+			status = "failed"
 		}
+	}
+
+	var pendingForm *PendingForm
+	if !snapshot.Idle && task.Agent == "plan" && len(snapshot.PendingFormInfos) > 0 {
+		info := snapshot.PendingFormInfos[0]
+		now := time.Now().UTC()
+		pendingForm = &PendingForm{ID: info.ID, Title: info.Title, Fields: info.Fields, AskedAt: now}
+		if task.PendingForm != nil && task.PendingForm.ID == info.ID {
+			pendingForm.AskedAt = task.PendingForm.AskedAt
+			pendingForm.NotifiedAt = cloneTimePtr(task.PendingForm.NotifiedAt)
+		}
+	}
+	if status == "running" && pendingForm != nil {
+		status = "waiting"
 	}
 	if status == "running" && len(pending) > 0 {
 		status = "waiting"
 	}
 	if status == "completed" || status == "failed" {
 		pending = []PendingPermission{}
+		pendingForm = nil
 	}
 
-	changed := task.Status != status || task.Summary != summary || task.Error != errorText ||
-		!reflect.DeepEqual(task.Messages, transcript) || !reflect.DeepEqual(task.Permissions, pending)
+	newForm := pendingForm != nil && pendingForm.NotifiedAt == nil
+	if newForm {
+		now := time.Now().UTC()
+		pendingForm.NotifiedAt = &now
+	}
+
+	storeStatus := status
+	implementationDone := status == "completed" && task.Agent != "plan" && task.Repo != "" && m.cfg.automationEnabled
+	if implementationDone {
+		storeStatus = "running"
+	}
+	changed := task.Status != storeStatus || task.Summary != summary || task.Error != errorText ||
+		!reflect.DeepEqual(task.Messages, transcript) || !reflect.DeepEqual(task.Permissions, pending) ||
+		!reflect.DeepEqual(task.PendingForm, pendingForm)
 	if !changed {
 		return
 	}
 	now := time.Now().UTC()
 	updated, err := m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
-		t.Status = status
+		t.Status = storeStatus
 		t.Summary = summary
 		t.Error = errorText
 		t.Messages = transcript
 		t.Permissions = pending
-		if status == "completed" || status == "failed" {
+		if t.PendingForm != nil && (pendingForm == nil || t.PendingForm.ID != pendingForm.ID) {
+			record := TaskFormRecord{ID: t.PendingForm.ID, Title: t.PendingForm.Title, Fields: t.PendingForm.Fields, Status: "cancelled", Message: "closed before an answer was received", AskedAt: t.PendingForm.AskedAt, AnsweredAt: now}
+			t.FormHistory = append(t.FormHistory, record)
+		}
+		t.PendingForm = pendingForm
+		if status == "completed" && !implementationDone || status == "failed" {
 			t.FinishedAt = &now
 		}
 		return nil
@@ -324,6 +460,23 @@ func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
 	if err != nil {
 		log.Printf("tasks: update %s: %v", task.ID, err)
 		return
+	}
+	if newForm && pendingForm != nil {
+		m.notifyPlanForm(updated)
+	}
+	if implementationDone {
+		m.onImplementationFinished(ctx, updated)
+		return
+	}
+	if status == "completed" && updated.Agent == "plan" {
+		if spec := extractAppSpec(summary); spec != nil {
+			if withSpec, err := m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
+				t.ProposedApp = spec
+				return nil
+			}); err == nil {
+				updated = withSpec
+			}
+		}
 	}
 	if status == "completed" || status == "failed" {
 		title := "Task completed"
@@ -338,6 +491,19 @@ func (m *TaskManager) notify(task TaskRecord, title string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	body := task.Title
+	links := make([]string, 0, 3)
+	if task.PRURL != "" {
+		links = append(links, "PR "+task.PRURL)
+	}
+	if task.PreviewURL != "" {
+		links = append(links, "Preview "+task.PreviewURL)
+	}
+	if task.ProductionURL != "" {
+		links = append(links, "Production "+task.ProductionURL)
+	}
+	if len(links) > 0 {
+		body += " — " + strings.Join(links, " · ")
+	}
 	if task.Status == "failed" && task.Error != "" {
 		body = task.Title + " — " + truncate(task.Error, 180)
 	}
@@ -422,6 +588,35 @@ func (m *TaskManager) handleListTasks(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 }
 
+func (m *TaskManager) handleListRepos(w http.ResponseWriter, _ *http.Request) {
+	repos := m.store.ListRepos()
+	sort.SliceStable(repos, func(i, j int) bool { return repos[i].Slug < repos[j].Slug })
+	writeJSON(w, http.StatusOK, map[string]any{
+		"repos":    repos,
+		"root":     workspaceRoot,
+		"generic":  "generic",
+	})
+}
+
+func normalizeRepoDirectoryInput(directory string) (string, bool) {
+	directory = strings.TrimSpace(directory)
+	if directory == "" {
+		return "", false
+	}
+	clean := path.Clean(directory)
+	if clean == "/home/lucas" || clean == workspaceRoot {
+		return "generic", true
+	}
+	prefix := workspaceRoot + "/"
+	if strings.HasPrefix(clean, prefix) {
+		rest := strings.TrimPrefix(clean, prefix)
+		if rest != "" && !strings.Contains(rest, "/") && rest != ".worktrees" {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
 func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	var req taskRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
@@ -429,35 +624,7 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Prompt == "" {
-		writeError(w, http.StatusBadRequest, "prompt is required")
-		return
-	}
-	if len(req.Prompt) > 20000 {
-		writeError(w, http.StatusBadRequest, "prompt is too long")
-		return
-	}
 	title := strings.TrimSpace(req.Title)
-	if title == "" {
-		title = req.Prompt
-		if index := strings.IndexAny(title, "\n."); index > 0 {
-			title = title[:index]
-		}
-	}
-	title = truncate(title, 120)
-	directory := strings.TrimSpace(req.Directory)
-	if directory == "" {
-		directory = "/home/lucas"
-	}
-	directory = path.Clean(directory)
-	if !strings.HasPrefix(directory, "/") || (directory != "/home/lucas" && !strings.HasPrefix(directory, "/home/lucas/")) {
-		writeError(w, http.StatusBadRequest, "directory must be /home/lucas or a subdirectory")
-		return
-	}
-	model := strings.ToLower(strings.TrimSpace(req.Model))
-	if model != "pro" {
-		model = "flash"
-	}
 	agent := strings.ToLower(strings.TrimSpace(req.Agent))
 	if agent != "plan" {
 		agent = "build"
@@ -468,24 +635,120 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	default:
 		workerClass = "auto"
 	}
+	repos := m.store.ListRepos()
+	var selectedRepo *RepoRecord
+	planAmbiguous := false
+	sourcePlanID := strings.TrimSpace(req.FromPlanID)
+
+	if sourcePlanID != "" {
+		source, ok := m.store.GetTask(sourcePlanID)
+		if !ok {
+			writeError(w, http.StatusNotFound, "source plan task not found")
+			return
+		}
+		if source.Agent != "plan" || source.Status != "completed" {
+			writeError(w, http.StatusConflict, "source task is not a completed plan")
+			return
+		}
+		if strings.TrimSpace(source.Summary) == "" {
+			writeError(w, http.StatusConflict, "source plan has no summary to build from")
+			return
+		}
+		req.Prompt = "Implement the approved plan below. Original request:\n" + source.Prompt + "\n\nApproved plan:\n" + source.Summary
+		if req.Title == "" {
+			req.Title = "Build: " + source.Title
+		}
+		if agent == "build" && source.Repo != "" {
+			if repo, ok := findRepo(repos, source.Repo); ok {
+				selectedRepo = &repo
+			}
+		}
+		agent = "build"
+		workerClass = "auto"
+	} else {
+		if req.Prompt == "" {
+			writeError(w, http.StatusBadRequest, "prompt is required")
+			return
+		}
+		if len(req.Prompt) > 20000 {
+			writeError(w, http.StatusBadRequest, "prompt is too long")
+			return
+		}
+		if title == "" {
+			title = req.Prompt
+			if index := strings.IndexAny(title, "\n."); index > 0 {
+				title = title[:index]
+			}
+		}
+		requestedRepo := strings.TrimSpace(req.Repo)
+		if requestedRepo == "" {
+			if mapped, ok := normalizeRepoDirectoryInput(req.Directory); ok {
+				requestedRepo = mapped
+			} else if strings.TrimSpace(req.Directory) != "" {
+				writeError(w, http.StatusBadRequest, "directory must be under /home/lucas/ele-a-be; use the repo selector")
+				return
+			} else {
+				requestedRepo = "auto"
+			}
+		}
+		repo, matches, ambiguous, err := resolveRepoSelection(repos, requestedRepo, req.Prompt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if ambiguous {
+			if agent == "plan" {
+				planAmbiguous = true
+				workerClass = "heavy"
+			} else {
+				names := make([]string, 0, len(matches))
+				for _, match := range matches {
+					names = append(names, match.Slug)
+				}
+				writeError(w, http.StatusBadRequest, "multiple repositories mentioned; select one explicitly: "+strings.Join(names, ", "))
+				return
+			}
+		} else {
+			selectedRepo = repo
+		}
+	}
+	title = truncate(title, 120)
+	directory := workspaceRoot
+	repoFull := ""
+	branch := ""
+	if selectedRepo != nil {
+		repoFull = selectedRepo.FullName
+		directory = repoDirectory(repoFull)
+		if agent == "build" {
+			branch = workspaceBranch + "tsk_" + randomToken(9)
+		}
+	}
 	now := time.Now().UTC()
+	taskID := "tsk_" + randomToken(9)
+	if branch != "" {
+		branch = workspaceBranch + taskID
+	}
 	task := TaskRecord{
-		ID:          "tsk_" + randomToken(9),
-		Title:       title,
-		Prompt:      req.Prompt,
-		Directory:   directory,
-		Model:       model,
-		Agent:       agent,
-		WorkerClass: workerClass,
-		Status:      "queued",
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		ID:            taskID,
+		Title:         title,
+		Prompt:        req.Prompt,
+		Directory:     directory,
+		Repo:          repoFull,
+		Branch:        branch,
+		Model:         "flash",
+		Agent:         agent,
+		WorkerClass:   workerClass,
+		Status:        "queued",
+		PlanAmbiguous: planAmbiguous,
+		SourcePlanID:  sourcePlanID,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 	if err := m.store.CreateTask(task); err != nil {
 		writeError(w, http.StatusInternalServerError, "unable to create task")
 		return
 	}
-	log.Printf("tasks: queued %s %q", task.ID, task.Title)
+	log.Printf("tasks: queued %s %q repo=%s agent=%s", task.ID, task.Title, task.Repo, task.Agent)
 	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
 }
 
@@ -520,9 +783,16 @@ func (m *TaskManager) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"task": updated})
 		return
 	}
-	if task.Status == "running" || task.Status == "waiting" {
-		if task.WorkerID != "" && task.SessionID != "" {
-			if _, err := m.workers.request(r.Context(), task.WorkerID, http.MethodPost, "/api/session/"+task.SessionID+"/interrupt", nil); err != nil {
+	if taskActive(task.Status) {
+		if task.WorkerID != "" && task.PendingForm != nil && task.SessionID != "" {
+			query := "?message=" + url.QueryEscape("Task cancelled by the user.")
+			_, _ = m.workers.request(r.Context(), task.WorkerID, http.MethodDelete, "/api/session/"+task.SessionID+"/form/"+task.PendingForm.ID+query, nil)
+		}
+		for _, sessionID := range []string{task.SessionID, task.ReviewSessionID, task.KBSessionID} {
+			if task.WorkerID == "" || sessionID == "" {
+				continue
+			}
+			if _, err := m.workers.request(r.Context(), task.WorkerID, http.MethodPost, "/api/session/"+sessionID+"/interrupt", nil); err != nil {
 				// If the worker is offline (for example the VM is saved for
 				// gaming), cancel locally; the session is interrupted on the
 				// next worker poll only if it is still active.
@@ -536,12 +806,25 @@ func (m *TaskManager) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 					writeError(w, http.StatusBadGateway, "worker could not interrupt the session")
 					return
 				}
+				break
 			}
 		}
 		updated, err := m.store.UpdateTask(id, func(t *TaskRecord) error {
 			t.Status = "cancelled"
 			t.Permissions = nil
 			now := time.Now().UTC()
+			if t.PendingForm != nil {
+				t.FormHistory = append(t.FormHistory, TaskFormRecord{
+					ID:         t.PendingForm.ID,
+					Title:      t.PendingForm.Title,
+					Fields:     t.PendingForm.Fields,
+					Status:     "cancelled",
+					Message:    "Task cancelled by the user.",
+					AskedAt:    t.PendingForm.AskedAt,
+					AnsweredAt: now,
+				})
+				t.PendingForm = nil
+			}
 			t.FinishedAt = &now
 			return nil
 		})

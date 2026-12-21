@@ -48,26 +48,83 @@ type PendingPermission struct {
 	Resources []string `json:"resources"`
 }
 
+type RepoRecord struct {
+	FullName      string    `json:"full_name"`
+	Slug          string    `json:"slug"`
+	Kind          string    `json:"kind"`
+	DefaultBranch string    `json:"default_branch,omitempty"`
+	Private       bool      `json:"private,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type ProposedApp struct {
+	Slug        string `json:"slug"`
+	Private     bool   `json:"private"`
+	Description string `json:"description,omitempty"`
+}
+
+type PendingForm struct {
+	ID         string          `json:"id"`
+	Title      string          `json:"title"`
+	Fields     json.RawMessage `json:"fields"`
+	AskedAt    time.Time       `json:"asked_at"`
+	NotifiedAt *time.Time      `json:"notified_at,omitempty"`
+}
+
+type TaskFormRecord struct {
+	ID         string          `json:"id"`
+	Title      string          `json:"title"`
+	Fields     json.RawMessage `json:"fields"`
+	Status     string          `json:"status"`
+	Answer     json.RawMessage `json:"answer,omitempty"`
+	Message    string          `json:"message,omitempty"`
+	AskedAt    time.Time       `json:"asked_at"`
+	AnsweredAt time.Time       `json:"answered_at"`
+}
+
 type TaskRecord struct {
-	ID               string              `json:"id"`
-	Title            string              `json:"title"`
-	Prompt           string              `json:"prompt"`
-	Directory        string              `json:"directory"`
-	Model            string              `json:"model"`
-	Agent            string              `json:"agent"`
-	WorkerClass      string              `json:"worker_class,omitempty"`
-	WorkerID         string              `json:"worker_id,omitempty"`
-	Status           string              `json:"status"`
-	SessionID        string              `json:"session_id,omitempty"`
-	Error            string              `json:"error,omitempty"`
-	Summary          string              `json:"summary,omitempty"`
-	Messages         []TaskMessage       `json:"messages,omitempty"`
-	Permissions      []PendingPermission `json:"permissions,omitempty"`
-	CreatedAt        time.Time           `json:"created_at"`
-	UpdatedAt        time.Time           `json:"updated_at"`
-	StartedAt        *time.Time          `json:"started_at,omitempty"`
-	FinishedAt       *time.Time          `json:"finished_at,omitempty"`
-	QueuedNotifiedAt *time.Time          `json:"queued_notified_at,omitempty"`
+	ID                 string              `json:"id"`
+	Title              string              `json:"title"`
+	Prompt             string              `json:"prompt"`
+	Directory          string              `json:"directory"`
+	Repo               string              `json:"repo,omitempty"`
+	Branch             string              `json:"branch,omitempty"`
+	Model              string              `json:"model"`
+	Agent              string              `json:"agent"`
+	WorkerClass        string              `json:"worker_class,omitempty"`
+	WorkerID           string              `json:"worker_id,omitempty"`
+	Status             string              `json:"status"`
+	Stage              string              `json:"stage,omitempty"`
+	SessionID          string              `json:"session_id,omitempty"`
+	ReviewSessionID    string              `json:"review_session_id,omitempty"`
+	KBSessionID        string              `json:"kb_session_id,omitempty"`
+	PRNumber           int                 `json:"pr_number,omitempty"`
+	PRURL              string              `json:"pr_url,omitempty"`
+	PreviewURL         string              `json:"preview_url,omitempty"`
+	ProductionURL      string              `json:"production_url,omitempty"`
+	HeadSHA            string              `json:"head_sha,omitempty"`
+	MergeSHA           string              `json:"merge_sha,omitempty"`
+	ReviewVerdict      string              `json:"review_verdict,omitempty"`
+	ReviewSummary      string              `json:"review_summary,omitempty"`
+	AutomationAttempts int                 `json:"automation_attempts,omitempty"`
+	KBStatus           string              `json:"kb_status,omitempty"`
+	KBBaseSHA          string              `json:"kb_base_sha,omitempty"`
+	ProposedApp        *ProposedApp        `json:"proposed_app,omitempty"`
+	PlanAmbiguous      bool                `json:"plan_ambiguous,omitempty"`
+	SourcePlanID       string              `json:"source_plan_id,omitempty"`
+	Error              string              `json:"error,omitempty"`
+	Summary            string              `json:"summary,omitempty"`
+	Messages           []TaskMessage       `json:"messages,omitempty"`
+	Permissions        []PendingPermission `json:"permissions,omitempty"`
+	PendingForm        *PendingForm        `json:"pending_form,omitempty"`
+	FormHistory        []TaskFormRecord    `json:"form_history,omitempty"`
+	CreatedAt          time.Time           `json:"created_at"`
+	UpdatedAt          time.Time           `json:"updated_at"`
+	StartedAt          *time.Time          `json:"started_at,omitempty"`
+	StageStartedAt     *time.Time          `json:"stage_started_at,omitempty"`
+	LastTokenAt        *time.Time          `json:"last_token_at,omitempty"`
+	FinishedAt         *time.Time          `json:"finished_at,omitempty"`
+	QueuedNotifiedAt   *time.Time          `json:"queued_notified_at,omitempty"`
 }
 
 type DeploymentRevision struct {
@@ -104,6 +161,7 @@ type persistentState struct {
 	Sessions          map[string]SessionRecord `json:"sessions"`
 	PushSubscriptions []PushSubscriptionRecord `json:"push_subscriptions"`
 	Tasks             []TaskRecord             `json:"tasks"`
+	Repos             []RepoRecord             `json:"repos,omitempty"`
 	Deployments       []DeploymentRecord       `json:"deployments"`
 	GitHubEvents      []GitHubEventRecord      `json:"github_events,omitempty"`
 	VAPIDPublicKey    string                   `json:"vapid_public_key"`
@@ -142,6 +200,9 @@ func newStore(dataDir string) (*Store, error) {
 	}
 	if s.data.Deployments == nil {
 		s.data.Deployments = []DeploymentRecord{}
+	}
+	if s.data.Repos == nil {
+		s.data.Repos = []RepoRecord{}
 	}
 	changed := false
 	if s.data.UserHandle == "" {
@@ -389,6 +450,62 @@ func (s *Store) UpdateTask(id string, mutate func(*TaskRecord) error) (TaskRecor
 	return TaskRecord{}, errors.New("task not found")
 }
 
+func (s *Store) ListRepos() []RepoRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]RepoRecord, len(s.data.Repos))
+	copy(out, s.data.Repos)
+	return out
+}
+
+func (s *Store) AddRepo(record RepoRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.data.Repos {
+		if s.data.Repos[i].FullName == record.FullName {
+			if record.Kind != "" {
+				s.data.Repos[i].Kind = record.Kind
+			}
+			if record.DefaultBranch != "" {
+				s.data.Repos[i].DefaultBranch = record.DefaultBranch
+			}
+			s.data.Repos[i].Private = record.Private
+			return s.saveLocked()
+		}
+	}
+	if record.CreatedAt.IsZero() {
+		record.CreatedAt = time.Now().UTC()
+	}
+	s.data.Repos = append(s.data.Repos, record)
+	return s.saveLocked()
+}
+
+// EnsureRepos seeds the managed repository registry from defaults without
+// overriding entries that were added or updated at runtime.
+func (s *Store) EnsureRepos(defaults []RepoRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing := map[string]bool{}
+	for _, repo := range s.data.Repos {
+		existing[repo.FullName] = true
+	}
+	changed := false
+	for _, repo := range defaults {
+		if existing[repo.FullName] {
+			continue
+		}
+		if repo.CreatedAt.IsZero() {
+			repo.CreatedAt = time.Now().UTC()
+		}
+		s.data.Repos = append(s.data.Repos, repo)
+		changed = true
+	}
+	if changed {
+		return s.saveLocked()
+	}
+	return nil
+}
+
 func (s *Store) DeleteTask(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -399,6 +516,14 @@ func (s *Store) DeleteTask(id string) error {
 		}
 	}
 	return errors.New("task not found")
+}
+
+func cloneTimePtr(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
 }
 
 func cloneTask(task TaskRecord) TaskRecord {
@@ -413,18 +538,29 @@ func cloneTask(task TaskRecord) TaskRecord {
 			out.Permissions[i].Resources = append([]string(nil), permission.Resources...)
 		}
 	}
-	if task.StartedAt != nil {
-		t := *task.StartedAt
-		out.StartedAt = &t
+	if task.PendingForm != nil {
+		form := *task.PendingForm
+		form.Fields = append(json.RawMessage(nil), task.PendingForm.Fields...)
+		form.NotifiedAt = cloneTimePtr(task.PendingForm.NotifiedAt)
+		out.PendingForm = &form
 	}
-	if task.FinishedAt != nil {
-		t := *task.FinishedAt
-		out.FinishedAt = &t
+	if task.ProposedApp != nil {
+		app := *task.ProposedApp
+		out.ProposedApp = &app
 	}
-	if task.QueuedNotifiedAt != nil {
-		t := *task.QueuedNotifiedAt
-		out.QueuedNotifiedAt = &t
+	if task.FormHistory != nil {
+		out.FormHistory = make([]TaskFormRecord, len(task.FormHistory))
+		for i, record := range task.FormHistory {
+			out.FormHistory[i] = record
+			out.FormHistory[i].Fields = append(json.RawMessage(nil), record.Fields...)
+			out.FormHistory[i].Answer = append(json.RawMessage(nil), record.Answer...)
+		}
 	}
+	out.StartedAt = cloneTimePtr(task.StartedAt)
+	out.FinishedAt = cloneTimePtr(task.FinishedAt)
+	out.StageStartedAt = cloneTimePtr(task.StageStartedAt)
+	out.LastTokenAt = cloneTimePtr(task.LastTokenAt)
+	out.QueuedNotifiedAt = cloneTimePtr(task.QueuedNotifiedAt)
 	return out
 }
 

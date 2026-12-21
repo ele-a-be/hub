@@ -107,7 +107,7 @@ func (d *DeployManager) cleanup(parent context.Context) {
 	}
 }
 
-func (d *DeployManager) deployHandler(kb *KnowledgeBase, githubApp *githubAppService) http.Handler {
+func (d *DeployManager) deployHandler(kb *KnowledgeBase, githubApp *githubAppService, tasks *TaskManager) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/deployments/preview", d.handleDeployPreview)
 	mux.HandleFunc("POST /api/deployments/production", d.handleDeployProduction)
@@ -116,6 +116,15 @@ func (d *DeployManager) deployHandler(kb *KnowledgeBase, githubApp *githubAppSer
 	}
 	if githubApp != nil {
 		mux.HandleFunc("POST /api/github/webhook", githubApp.handleWebhook)
+		mux.HandleFunc("POST /api/github/mcp", githubApp.mcpHandler(d.cfg))
+	}
+	if tasks != nil {
+		mux.HandleFunc("POST /api/internal/repos", func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := d.authenticateDeploy(w, r); !ok {
+				return
+			}
+			tasks.handleCreateRepo(w, r)
+		})
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

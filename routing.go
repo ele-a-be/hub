@@ -39,8 +39,8 @@ func readHostResources() hostResources {
 }
 
 // taskIsLight decides whether the VPS light worker is allowed to take a task.
-// Explicit worker_class wins; auto sends generic /home/lucas tasks to the light
-// tier and repository-specific subdirectories to the heavy tier.
+// Explicit worker_class wins; auto sends generic /home/lucas/ele-a-be tasks to
+// the light tier and repository-specific subdirectories to the heavy tier.
 func taskIsLight(task TaskRecord) bool {
 	switch strings.ToLower(strings.TrimSpace(task.WorkerClass)) {
 	case "light":
@@ -48,7 +48,7 @@ func taskIsLight(task TaskRecord) bool {
 	case "heavy":
 		return false
 	default:
-		return task.Directory == "/home/lucas"
+		return task.Directory == workspaceRoot
 	}
 }
 
@@ -67,9 +67,9 @@ func workerEligible(cfg workerConfig, task TaskRecord, resources hostResources) 
 		if !taskIsLight(task) {
 			return false
 		}
-		// The VPS light worker only has the generic /home/lucas workspace;
-		// repo-specific paths exist on the heavy/laptop workers.
-		if task.Directory != "/home/lucas" {
+		// The VPS light worker only has the generic /home/lucas/ele-a-be
+		// workspace; repo-specific paths exist on the heavy/laptop workers.
+		if task.Directory != workspaceRoot {
 			return false
 		}
 	}

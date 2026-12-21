@@ -4,8 +4,53 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.15.2)
+## Current slice (v0.16.0)
 
+- **Flash-only automation model**: DeepSeek V4.1 Flash (`deepseek-v4.1-flash`,
+  `variant: "max"`) through `opencode-go` for Plan, Build, reviewer and
+  knowledge-capture sessions. The DeepSeek V4 Pro option and model selector
+  were removed because the OpenCode Go account does not include Pro.
+- **Workspaces v2**: managed repos are cloned on demand under
+  `/home/lucas/ele-a-be/<slug>` (generic workspace `/home/lucas/ele-a-be`).
+  `/api/repos` exposes the managed repository registry (seeded from
+  `HUB_MANAGED_REPOS`, default `app-template,hub,nixos,knowledge`); task
+  creation takes `repo` (`auto`, `generic` or a slug/owner/name) instead of a
+  raw path. Build tasks get a fresh `agent/<task-id>` branch; Plan tasks stay
+  read-only. `POST /api/repos` creates a new app repository from
+  `app-template` with the GitHub App (admin token) and can queue its Build
+  task from a completed plan (`from_plan_id`). `POST /api/internal/repos` on
+  the deploy listener exposes the same creation to trusted tooling.
+- **GitHub App tokens**: installation tokens are minted with the App private
+  key (`/var/lib/hub/github-app.json`, 0600), cached until expiry and scoped
+  per task (contents/workflows write for the task repo + knowledge). The Hub
+  holds PR/merge tokens for orchestration and never exposes them to workers;
+  workers receive short-lived repo-scoped tokens through a git credential
+  helper file written before each task. Installations are resolved from
+  `/app/installations`. Required App permissions: `contents`, `pull_requests`,
+  `workflows`, `administration` (write) and `actions`, `checks`, `metadata`
+  (read). The read-only GitHub MCP proxy requires `github_mcp_token`
+  (`POST /api/github/mcp` on the deploy listener) and forwards only read-only
+  tools/toolsets with a downscoped token.
+- **Plan mode forms**: OpenCode's Form API (`/api/session/{id}/form`) is
+  polled for Plan tasks; pending questions are persisted on the task
+  (`pending_form`, `form_history`), notified once via Web Push + email
+  (`Plan task needs answers`), answered or skipped from the mobile-first
+  task UI, and never block Build tasks (the default permission for `question`
+  is deny; only the Plan agent allows it). Plan tasks may ask unlimited
+  rounds. Completed plans expose **Create build task from this plan** and,
+  when the plan contains a fenced `app-spec` JSON block, **Create app & build
+  task**.
+- **Automated delivery pipeline** (`HUB_AUTOMATION_ENABLED`, default true):
+  after a Build session finishes, the Hub commits/pushes remaining changes,
+  creates a PR with the GitHub App, waits for all commit checks and (for app
+  repos) a healthy preview deployment, runs a read-only `reviewer` agent
+  session (Flash max) plus security checklist, sends CI/review failures back
+  to the session for bounded fixes (`HUB_AUTOMATION_MAX_FIX_ATTEMPTS`,
+  default 2), squash-merges on success, waits for the production deployment
+  to become healthy and notifies with PR/preview/production links. After
+  success it runs a knowledge-capture session on `ele-a-be/knowledge`
+  (`HUB_KB_CAPTURE_ENABLED`, default true) that lints, commits and pushes.
+  Stages are persisted (`stage`, `head_sha`, `merge_sha`, `review_*`, `kb_*`).
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
 - Dashboard resilience: `/api/usage` caches successful upstream replies for
   60 s and serves cached data up to 15 min on upstream failures so multiple
@@ -114,8 +159,9 @@ OpenCode Go usage, previews, agents and the knowledge base.
   session creation/prompting through the OpenCode server API, message polling,
   completion/failure detection, Web Push notifications on completion/failure,
   cancel/interrupt and pending-permission replies. Models: DeepSeek V4.1 Flash
-  (`flash`) and V4 Pro (`pro`) through `opencode-go`; agents `build`/`plan`;
-  working directory restricted to `/home/lucas` and subdirectories.
+  (`deepseek-v4.1-flash`, variant `max`) through `opencode-go`; agents
+  `build`/`plan` plus the custom read-only `reviewer`; managed workspace paths
+  under `/home/lucas/ele-a-be` resolved from the repository registry.
 - Hub UI: **Agent tasks** panel (worker status, new-task form, live task cards,
   permission buttons, cancel).
 - **Passkey auth** (WebAuthn, go-webauthn): first-run passkey registration,

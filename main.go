@@ -69,6 +69,12 @@ type config struct {
 	githubAppFile             string
 	githubAPIBase             string
 	githubWebhookURL          string
+	managedReposRaw           string
+	automationEnabled         bool
+	automationMaxFixAttempts  int
+	kbCaptureEnabled          bool
+	githubMcpTokenFile        string
+	githubMcpURL              string
 }
 
 type hostInfo struct {
@@ -161,11 +167,20 @@ func main() {
 		githubAppFile:             env("HUB_GITHUB_APP_FILE", "/var/lib/hub/github-app.json"),
 		githubAPIBase:             env("HUB_GITHUB_API_BASE", "https://api.github.com"),
 		githubWebhookURL:          env("HUB_GITHUB_WEBHOOK_URL", "https://deploy.ele-a-be.com/api/github/webhook"),
+		managedReposRaw:           env("HUB_MANAGED_REPOS", "app-template,hub,nixos,knowledge"),
+		automationEnabled:         envBool("HUB_AUTOMATION_ENABLED", true),
+		automationMaxFixAttempts:  envInt("HUB_AUTOMATION_MAX_FIX_ATTEMPTS", 2),
+		kbCaptureEnabled:          envBool("HUB_KB_CAPTURE_ENABLED", true),
+		githubMcpTokenFile:        env("HUB_GITHUB_MCP_TOKEN_FILE", "/run/secrets/github_mcp_token"),
+		githubMcpURL:              env("HUB_GITHUB_MCP_URL", "https://api.githubcopilot.com/mcp/"),
 	}
 
 	store, err := newStore(cfg.dataDir)
 	if err != nil {
 		log.Fatalf("hub: state store: %v", err)
+	}
+	if err := store.EnsureRepos(defaultManagedRepos(cfg.managedReposRaw)); err != nil {
+		log.Fatalf("hub: seed managed repositories: %v", err)
 	}
 	auth, err := newAuthService(store, cfg)
 	if err != nil {
@@ -185,7 +200,11 @@ func main() {
 		{ID: "tower-worker", Name: "Tower worker", Kind: "heavy", URL: cfg.workerTowerURL, PasswordFile: cfg.workerTowerPasswordFile},
 		{ID: "laptop", Name: "Laptop worker", Kind: "laptop", URL: cfg.workerLaptopURL, PasswordFile: cfg.workerLaptopPasswordFile},
 	})
-	tasks := newTaskManager(store, workers, pushes, cfg)
+	githubApp, err := newGitHubAppService(store, cfg)
+	if err != nil {
+		log.Fatalf("hub: github app: %v", err)
+	}
+	tasks := newTaskManager(store, workers, pushes, githubApp, cfg)
 	kb := newKnowledgeBase(cfg.knowledgeDir)
 	deploys := newDeployManager(store, cfg)
 	if cfg.deployOIDCAudience != "" {
@@ -193,10 +212,6 @@ func main() {
 	}
 	health := newHealthMonitor(store, pushes, cfg)
 	deploys.notify = health.sendAlert
-	githubApp, err := newGitHubAppService(store, cfg)
-	if err != nil {
-		log.Fatalf("hub: github app: %v", err)
-	}
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -299,7 +314,7 @@ func main() {
 	}
 	deployServer := &http.Server{
 		Addr:              cfg.deployAddr,
-		Handler:           deploys.deployHandler(kb, githubApp),
+		Handler:           deploys.deployHandler(kb, githubApp, tasks),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      5 * time.Minute,
@@ -533,6 +548,18 @@ func envInt(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch value {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }
 
 func envFloat(key string, fallback float64) float64 {
