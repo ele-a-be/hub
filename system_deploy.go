@@ -905,6 +905,32 @@ func (m *SystemDeployManager) ensureApolloRunning(ctx context.Context) error {
 	return errors.New("Apollo service is not running after restart")
 }
 
+func (m *SystemDeployManager) applyG1RConfig(ctx context.Context) error {
+	raw, status, err := m.towerdRequest(ctx, http.MethodPost, "/api/ops/run", map[string]any{
+		"name":            "apply-g1r-config",
+		"args":            []string{},
+		"interactive":     false,
+		"timeout_seconds": 60,
+	})
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("apply-g1r-config returned HTTP %d", status)
+	}
+	var result struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return err
+	}
+	if !result.OK {
+		return fmt.Errorf("apply-g1r-config failed: %s", truncate(result.Error, 300))
+	}
+	return nil
+}
+
 func (m *SystemDeployManager) restoreGaming(ctx context.Context, backups []string) error {
 	if len(backups) == 0 {
 		return errors.New("no backups available to restore")
@@ -923,7 +949,10 @@ func (m *SystemDeployManager) restoreGaming(ctx context.Context, backups []strin
 	if err := m.waitTowerdStable(ctx); err != nil {
 		return err
 	}
-	return m.ensureApolloRunning(ctx)
+	if err := m.ensureApolloRunning(ctx); err != nil {
+		return err
+	}
+	return m.applyG1RConfig(ctx)
 }
 
 func (m *SystemDeployManager) deployGamingRestore(ctx context.Context, rec SystemDeploymentRecord) error {
@@ -991,7 +1020,11 @@ func (m *SystemDeployManager) deployGaming(ctx context.Context, rec SystemDeploy
 		_ = m.restoreGaming(ctx, applied.Backups)
 		return fmt.Errorf("Apollo health check failed after apply (%v); restored previous configuration", err)
 	}
-	summary := fmt.Sprintf("applied %d apollo, %d ops and %d data files plus towerd config", len(bundle.apollo), len(bundle.ops), len(bundle.data))
+	if err := m.applyG1RConfig(ctx); err != nil {
+		_ = m.restoreGaming(ctx, applied.Backups)
+		return fmt.Errorf("game config apply failed (%v); restored previous configuration", err)
+	}
+	summary := fmt.Sprintf("applied %d apollo, %d ops and %d data files plus towerd and game config", len(bundle.apollo), len(bundle.ops), len(bundle.data))
 	m.complete(rec.ID, summary, SystemRevision{SHA: rec.SHA, Backups: applied.Backups})
 	return nil
 }
