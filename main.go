@@ -80,6 +80,7 @@ type config struct {
 	hostDeployTokenFile       string
 	deployStateDir            string
 	deployPublicURL           string
+	gamingBenchmarkGate       bool
 }
 
 type hostInfo struct {
@@ -183,6 +184,7 @@ func main() {
 		hostDeployTokenFile:       env("HUB_HOST_DEPLOY_TOKEN_FILE", "/run/secrets/host_deploy_token"),
 		deployStateDir:            env("HUB_DEPLOY_STATE_DIR", "/var/lib/hub/deploy"),
 		deployPublicURL:           env("HUB_DEPLOY_PUBLIC_URL", "https://deploy.ele-a-be.com"),
+		gamingBenchmarkGate:       envBool("HUB_GAMING_BENCHMARK_GATE", true),
 	}
 
 	store, err := newStore(cfg.dataDir)

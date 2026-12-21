@@ -173,26 +173,27 @@ type HostDeployResult struct {
 }
 
 type SystemDeploymentRecord struct {
-	ID              string            `json:"id"`
-	Repo            string            `json:"repo"`
-	Target          string            `json:"target,omitempty"`
-	SHA             string            `json:"sha"`
-	Status          string            `json:"status"`
-	Phase           string            `json:"phase,omitempty"`
-	Error           string            `json:"error,omitempty"`
-	Summary         string            `json:"summary,omitempty"`
-	RequestID       string            `json:"request_id,omitempty"`
-	ReleaseURL      string            `json:"release_url,omitempty"`
-	ArtifactSHA256  string            `json:"artifact_sha256,omitempty"`
-	AgentResult     *HostDeployResult `json:"agent_result,omitempty"`
-	RollbackBackups []string          `json:"rollback_backups,omitempty"`
-	Revisions       []SystemRevision  `json:"revisions,omitempty"`
-	RollbackOf      string            `json:"rollback_of,omitempty"`
-	Attempts        int               `json:"attempts,omitempty"`
-	NextAttemptAt   *time.Time        `json:"next_attempt_at,omitempty"`
-	CreatedAt       time.Time         `json:"created_at"`
-	UpdatedAt       time.Time         `json:"updated_at"`
-	FinishedAt      *time.Time        `json:"finished_at,omitempty"`
+	ID              string             `json:"id"`
+	Repo            string             `json:"repo"`
+	Target          string             `json:"target,omitempty"`
+	SHA             string             `json:"sha"`
+	Status          string             `json:"status"`
+	Phase           string             `json:"phase,omitempty"`
+	Error           string             `json:"error,omitempty"`
+	Summary         string             `json:"summary,omitempty"`
+	RequestID       string             `json:"request_id,omitempty"`
+	ReleaseURL      string             `json:"release_url,omitempty"`
+	ArtifactSHA256  string             `json:"artifact_sha256,omitempty"`
+	AgentResult     *HostDeployResult  `json:"agent_result,omitempty"`
+	RollbackBackups []string           `json:"rollback_backups,omitempty"`
+	Benchmark       map[string]float64 `json:"benchmark,omitempty"`
+	Revisions       []SystemRevision   `json:"revisions,omitempty"`
+	RollbackOf      string             `json:"rollback_of,omitempty"`
+	Attempts        int                `json:"attempts,omitempty"`
+	NextAttemptAt   *time.Time         `json:"next_attempt_at,omitempty"`
+	CreatedAt       time.Time          `json:"created_at"`
+	UpdatedAt       time.Time          `json:"updated_at"`
+	FinishedAt      *time.Time         `json:"finished_at,omitempty"`
 }
 
 type persistentState struct {

@@ -955,6 +955,181 @@ func (m *SystemDeployManager) restoreGaming(ctx context.Context, backups []strin
 	return m.applyG1RConfig(ctx)
 }
 
+func parseOpsJSONOutput(output string) (map[string]any, bool) {
+	trimmed := strings.TrimSpace(output)
+	candidates := []string{trimmed}
+	lines := strings.Split(trimmed, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if line := strings.TrimSpace(lines[i]); line != "" {
+			candidates = append(candidates, line)
+			break
+		}
+	}
+	if start := strings.Index(trimmed, "{"); start >= 0 {
+		if end := strings.LastIndex(trimmed, "}"); end > start {
+			candidates = append(candidates, trimmed[start:end+1])
+		}
+	}
+	for _, candidate := range candidates {
+		var parsed map[string]any
+		if json.Unmarshal([]byte(candidate), &parsed) == nil {
+			return parsed, true
+		}
+	}
+	return nil, false
+}
+
+func (m *SystemDeployManager) opsRun(ctx context.Context, name string, args []string, interactive bool, timeoutSeconds int) (string, error) {
+	raw, status, err := m.towerdRequest(ctx, http.MethodPost, "/api/ops/run", map[string]any{
+		"name":            name,
+		"args":            args,
+		"interactive":     interactive,
+		"timeout_seconds": timeoutSeconds,
+	})
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("ops %s returned HTTP %d: %s", name, status, truncate(string(raw), 300))
+	}
+	var outer struct {
+		OK       bool   `json:"ok"`
+		ExitCode int    `json:"exit_code"`
+		Output   string `json:"output"`
+		Error    string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &outer); err != nil {
+		return "", err
+	}
+	if !outer.OK || outer.ExitCode != 0 {
+		detail := strings.TrimSpace(outer.Error + " " + outer.Output)
+		return outer.Output, fmt.Errorf("ops %s failed (exit %d): %s", name, outer.ExitCode, truncate(detail, 500))
+	}
+	return outer.Output, nil
+}
+
+func (m *SystemDeployManager) opsJSON(ctx context.Context, name string, args []string, interactive bool, timeoutSeconds int) (map[string]any, error) {
+	output, err := m.opsRun(ctx, name, args, interactive, timeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(output) == "" {
+		return map[string]any{}, nil
+	}
+	parsed, ok := parseOpsJSONOutput(output)
+	if !ok {
+		return nil, fmt.Errorf("ops %s returned non-JSON output: %s", name, truncate(strings.TrimSpace(output), 300))
+	}
+	if value, exists := parsed["ok"]; exists {
+		if okValue, isBool := value.(bool); isBool && !okValue {
+			return nil, fmt.Errorf("ops %s reported failure: %s", name, truncate(strings.TrimSpace(output), 400))
+		}
+	}
+	return parsed, nil
+}
+
+func sleepContext(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// runGamingBenchmark executes the save-safe Gothic 1 Remake benchmark through
+// towerd ops, restoring and verifying saves even when any step fails.
+func (m *SystemDeployManager) runGamingBenchmark(ctx context.Context, rec SystemDeploymentRecord) (capture map[string]float64, runErr error) {
+	if err := m.requireTowerdIdle(ctx); err != nil {
+		return nil, err
+	}
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		_, _ = m.opsRun(cleanupCtx, "gothic-stop", nil, true, 60)
+		_, _ = m.opsRun(cleanupCtx, "steam2-stop", nil, true, 60)
+		if _, err := m.opsJSON(cleanupCtx, "save-guard", []string{"restore", "all"}, false, 120); err != nil && runErr == nil {
+			runErr = fmt.Errorf("save-guard restore: %w", err)
+		}
+		verify, err := m.opsJSON(cleanupCtx, "save-guard", []string{"verify", "all"}, false, 120)
+		if err != nil {
+			if runErr == nil {
+				runErr = fmt.Errorf("save-guard verify: %w", err)
+			}
+		} else if okValue, _ := verify["ok"].(bool); !okValue {
+			if runErr == nil {
+				runErr = errors.New("save-guard verify is not clean")
+			}
+		}
+	}()
+	if _, err := m.opsRun(ctx, "steam2-stop", nil, true, 60); err != nil {
+		return nil, fmt.Errorf("steam2-stop: %w", err)
+	}
+	if _, err := m.opsJSON(ctx, "save-guard", []string{"snapshot", "all"}, false, 120); err != nil {
+		return nil, fmt.Errorf("save-guard snapshot: %w", err)
+	}
+	if _, err := m.opsJSON(ctx, "gothic-launch", nil, true, 180); err != nil {
+		return nil, fmt.Errorf("gothic-launch: %w", err)
+	}
+	if err := sleepContext(ctx, 40*time.Second); err != nil {
+		return nil, err
+	}
+	if _, err := m.opsRun(ctx, "send-input", []string{"move:300,365", "sleep:200", "click:300,365", "sleep:500", "click:300,365"}, true, 30); err != nil {
+		return nil, fmt.Errorf("menu input: %w", err)
+	}
+	if err := sleepContext(ctx, 15*time.Second); err != nil {
+		return nil, err
+	}
+	if _, err := m.opsRun(ctx, "send-input", []string{"key:SPACE"}, true, 30); err != nil {
+		return nil, fmt.Errorf("load input: %w", err)
+	}
+	if err := sleepContext(ctx, 25*time.Second); err != nil {
+		return nil, err
+	}
+	label := "hub-" + shortSHA(rec.SHA)
+	capMap, err := m.opsJSON(ctx, "presentmon-capture", []string{"20", label}, false, 90)
+	if err != nil {
+		return nil, fmt.Errorf("presentmon-capture: %w", err)
+	}
+	capture = map[string]float64{}
+	for _, key := range []string{
+		"fps_avg", "fps_1pct_low", "frame_time_ms_p50", "frame_time_ms_p95",
+		"frame_time_ms_p99", "display_latency_ms_avg", "cpu_busy_ms_avg",
+		"gpu_busy_ms_avg", "gpu_wait_ms_avg", "gpu_time_ms_avg",
+	} {
+		if value, ok := capMap[key].(float64); ok {
+			capture[key] = value
+		}
+	}
+	if len(capture) == 0 {
+		return nil, errors.New("presentmon capture has no metrics")
+	}
+	return capture, nil
+}
+
+func (m *SystemDeployManager) gamingBaseline(ctx context.Context, sha string) (map[string]float64, error) {
+	token, err := m.github.readOnlyToken(ctx, []string{"gaming"})
+	if err != nil {
+		return nil, err
+	}
+	raw, err := m.github.repoFile(ctx, token, systemGamingRepo, "bench/baseline.json", sha)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Metrics map[string]float64 `json:"metrics"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Metrics) == 0 {
+		return nil, errors.New("baseline.json has no metrics")
+	}
+	return doc.Metrics, nil
+}
+
 func (m *SystemDeployManager) deployGamingRestore(ctx context.Context, rec SystemDeploymentRecord) error {
 	if err := m.requireTowerdIdle(ctx); err != nil {
 		return err
@@ -1025,6 +1200,44 @@ func (m *SystemDeployManager) deployGaming(ctx context.Context, rec SystemDeploy
 		return fmt.Errorf("game config apply failed (%v); restored previous configuration", err)
 	}
 	summary := fmt.Sprintf("applied %d apollo, %d ops and %d data files plus towerd and game config", len(bundle.apollo), len(bundle.ops), len(bundle.data))
+	if m.cfg.gamingBenchmarkGate {
+		baseline, baseErr := m.gamingBaseline(ctx, rec.SHA)
+		if baseErr != nil {
+			log.Printf("system-deploy: %s benchmark baseline unavailable, gate skipped: %v", rec.ID, baseErr)
+		} else {
+			_, _ = m.update(rec.ID, func(r *SystemDeploymentRecord) error {
+				r.Phase = "running benchmark gate"
+				return nil
+			})
+			capture, benchErr := m.runGamingBenchmark(ctx, rec)
+			if benchErr != nil {
+				restoreCtx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+				_ = m.restoreGaming(restoreCtx, applied.Backups)
+				cancel()
+				return fmt.Errorf("benchmark gate failed (%v); restored previous configuration", benchErr)
+			}
+			regression := ""
+			for _, key := range []string{"fps_avg", "fps_1pct_low"} {
+				baseVal := baseline[key]
+				cand := capture[key]
+				if baseVal > 0 && cand > 0 && cand < baseVal*0.97 {
+					regression += fmt.Sprintf("%s %.2f -> %.2f (%.1f%%); ", key, baseVal, cand, (cand-baseVal)/baseVal*100)
+				}
+			}
+			if regression != "" {
+				restoreCtx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+				_ = m.restoreGaming(restoreCtx, applied.Backups)
+				cancel()
+				return fmt.Errorf("benchmark regression (%s); restored previous configuration", regression)
+			}
+			_, _ = m.update(rec.ID, func(r *SystemDeploymentRecord) error {
+				r.Benchmark = capture
+				return nil
+			})
+			summary += fmt.Sprintf("; benchmark fps_avg=%.2f 1pct_low=%.2f (baseline %.2f/%.2f)",
+				capture["fps_avg"], capture["fps_1pct_low"], baseline["fps_avg"], baseline["fps_1pct_low"])
+		}
+	}
 	m.complete(rec.ID, summary, SystemRevision{SHA: rec.SHA, Backups: applied.Backups})
 	return nil
 }
