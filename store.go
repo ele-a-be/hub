@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -534,7 +535,20 @@ func (s *Store) EnsureRepos(defaults []RepoRecord) error {
 	for _, repo := range s.data.Repos {
 		existing[repo.FullName] = true
 	}
+	defaultKinds := map[string]string{}
+	for _, repo := range defaults {
+		defaultKinds[strings.ToLower(repo.Slug)] = repo.Kind
+	}
 	changed := false
+	// Repair managed repositories that were seeded with the generic "app"
+	// kind before their non-app kind was known (for example towerd).
+	for i := range s.data.Repos {
+		repo := &s.data.Repos[i]
+		if kind, ok := defaultKinds[strings.ToLower(repo.Slug)]; ok && repo.Kind == "app" && kind != "app" {
+			repo.Kind = kind
+			changed = true
+		}
+	}
 	for _, repo := range defaults {
 		if existing[repo.FullName] {
 			continue

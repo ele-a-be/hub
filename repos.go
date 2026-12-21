@@ -44,7 +44,7 @@ func defaultRepoKind(slug string) string {
 		return "template"
 	case "knowledge":
 		return "knowledge"
-	case "hub":
+	case "hub", "towerd":
 		return "tool"
 	case "nixos":
 		return "infrastructure"
