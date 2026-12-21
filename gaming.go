@@ -225,7 +225,6 @@ func gamingJobSummary(job *GamingJobRecord) map[string]any {
 		"status":      job.Status,
 		"error":       job.Error,
 		"output":      output,
-		"result":      job.Result,
 		"created_at":  job.CreatedAt,
 		"started_at":  job.StartedAt,
 		"finished_at": job.FinishedAt,
