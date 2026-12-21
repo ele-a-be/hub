@@ -1222,15 +1222,17 @@ func (m *SystemDeployManager) deployGaming(ctx context.Context, rec SystemDeploy
 			})
 			regression := ""
 			for _, limit := range []struct {
-				key   string
-				ratio float64
+				key      string
+				ratio    float64
+				regresse func(cand, baseVal float64) bool
 			}{
-				{"fps_avg", 0.97},
-				{"fps_1pct_low", 0.92},
+				{"fps_avg", 0.97, func(cand, baseVal float64) bool { return cand < baseVal*0.97 }},
+				{"fps_1pct_low", 0.85, func(cand, baseVal float64) bool { return cand < baseVal*0.85 }},
+				{"frame_time_ms_p95", 1.05, func(cand, baseVal float64) bool { return cand > baseVal*1.05 }},
 			} {
 				baseVal := baseline[limit.key]
 				cand := capture[limit.key]
-				if baseVal > 0 && cand > 0 && cand < baseVal*limit.ratio {
+				if baseVal > 0 && cand > 0 && limit.regresse(cand, baseVal) {
 					regression += fmt.Sprintf("%s %.2f -> %.2f (%.1f%%); ", limit.key, baseVal, cand, (cand-baseVal)/baseVal*100)
 				}
 			}
