@@ -63,9 +63,6 @@ func (m *TaskManager) mergeDependabotPRs(ctx context.Context) {
 		return
 	}
 	for _, repo := range m.store.ListRepos() {
-		if repo.Kind == "template" {
-			continue
-		}
 		pulls, err := m.github.listOpenPullRequests(ctx, token, repo.FullName)
 		if err != nil {
 			log.Printf("maintenance: list PRs %s: %v", repo.FullName, err)

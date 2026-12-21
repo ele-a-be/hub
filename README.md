@@ -4,7 +4,7 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.16.1)
+## Current slice (v0.16.2)
 
 - **Flash-only automation model**: DeepSeek V4.1 Flash (`deepseek-v4.1-flash`,
   `variant: "max"`) through `opencode-go` for Plan, Build, reviewer and
@@ -52,8 +52,9 @@ OpenCode Go usage, previews, agents and the knowledge base.
   (`HUB_KB_CAPTURE_ENABLED`, default true) that lints, commits and pushes.
   Stages are persisted (`stage`, `head_sha`, `merge_sha`, `review_*`, `kb_*`).
 - **Maintenance loop**: every 5 minutes the Hub merges open Dependabot pull
-  requests in managed repositories once all commit checks are green
-  (squash merge via the App token, Web Push + email on merge), and every 6
+  requests in managed repositories (including the template repository) once
+  all commit checks are green (squash merge via the App token, Web Push +
+  email on merge), and every 6
   hours prunes clean merged `.worktrees` entries older than 2 days and clean
   repository clones unused for 14 days on idle heavy workers (never dirty,
   unpublished or active work). App dependencies are kept current by
