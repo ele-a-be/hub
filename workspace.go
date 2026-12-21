@@ -25,16 +25,14 @@ fi
 `
 
 func (m *TaskManager) prepareWorkerGit(ctx context.Context, workerID string) error {
+	// Credentials are configured per repository clone, never in the user's
+	// global git config (the laptop worker shares the desktop user account).
 	script := `set -eu
 mkdir -p "$HOME/.config/ele-a-be" "$HOME/.local/bin"
 chmod 700 "$HOME/.config/ele-a-be"
 cat > "$HOME/.local/bin/ele-a-be-git-credential" <<'HELPER'
 ` + gitCredentialHelper + `HELPER
 chmod 700 "$HOME/.local/bin/ele-a-be-git-credential"
-git config --global user.name "ele-a-be agent"
-git config --global user.email "agent@ele-a-be.com"
-git config --global --unset-all credential.https://github.com.helper >/dev/null 2>&1 || true
-git config --global --add credential.https://github.com.helper '!/home/lucas/.local/bin/ele-a-be-git-credential'
 `
 	_, err := m.workers.runShell(ctx, workerID, "/home/lucas", script, 30*time.Second)
 	return err
@@ -134,8 +132,11 @@ if [ ! -d "$TARGET/.git" ]; then
     echo "workspace path exists but is not a git repository: $TARGET" >&2
     exit 3
   fi
-  git clone -q "https://github.com/%s.git" "$TARGET"
+  git -c credential.helper='!/home/lucas/.local/bin/ele-a-be-git-credential' clone -q "https://github.com/%s.git" "$TARGET"
 fi
+git -C "$TARGET" config user.name "ele-a-be agent"
+git -C "$TARGET" config user.email "agent@ele-a-be.com"
+git -C "$TARGET" config credential.helper '!/home/lucas/.local/bin/ele-a-be-git-credential'
 git -C "$TARGET" fetch -q --prune origin
 DIRTY="$(git -C "$TARGET" status --porcelain)"
 if [ -n "$DIRTY" ]; then
@@ -201,8 +202,11 @@ if [ ! -d "$TARGET/.git" ]; then
     echo "workspace path exists but is not a git repository: $TARGET" >&2
     exit 3
   fi
-  git clone -q "https://github.com/%s.git" "$TARGET"
+  git -c credential.helper='!/home/lucas/.local/bin/ele-a-be-git-credential' clone -q "https://github.com/%s.git" "$TARGET"
 fi
+git -C "$TARGET" config user.name "ele-a-be agent"
+git -C "$TARGET" config user.email "agent@ele-a-be.com"
+git -C "$TARGET" config credential.helper '!/home/lucas/.local/bin/ele-a-be-git-credential'
 git -C "$TARGET" fetch -q --prune origin
 DIRTY="$(git -C "$TARGET" status --porcelain)"
 if [ -z "$DIRTY" ]; then

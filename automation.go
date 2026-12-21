@@ -630,8 +630,11 @@ if [ ! -d "$TARGET/.git" ]; then
     echo "knowledge path exists but is not a git repository: $TARGET" >&2
     exit 3
   fi
-  git clone -q https://github.com/%s.git "$TARGET"
+  git -c credential.helper='!/home/lucas/.local/bin/ele-a-be-git-credential' clone -q https://github.com/%s.git "$TARGET"
 fi
+git -C "$TARGET" config user.name "ele-a-be agent"
+git -C "$TARGET" config user.email "agent@ele-a-be.com"
+git -C "$TARGET" config credential.helper '!/home/lucas/.local/bin/ele-a-be-git-credential'
 git -C "$TARGET" fetch -q --prune origin
 if [ -n "$(git -C "$TARGET" status --porcelain)" ]; then
   echo "knowledge workspace has uncommitted changes" >&2
