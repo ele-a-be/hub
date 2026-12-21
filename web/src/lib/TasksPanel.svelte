@@ -451,7 +451,9 @@
       case 'infrastructure':
         return 'infra';
       case 'tool':
-        return 'hub';
+        return 'tool';
+      case 'gaming':
+        return 'gaming';
       default:
         return kind;
     }

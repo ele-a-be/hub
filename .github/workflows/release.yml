@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Build Hub binary
+        run: |
+          set -euo pipefail
+          nix build .#frontend --no-link --print-out-paths > /tmp/hub-frontend
+          FRONTEND="$(cat /tmp/hub-frontend)"
+          rm -rf web/dist
+          cp -r "$FRONTEND/dist" web/dist
+          CGO_ENABLED=0 nix shell nixpkgs#go -c bash -c "CGO_ENABLED=0 go build -trimpath -ldflags='-s -w -X main.version=${GITHUB_SHA}' -o hub-linux-amd64 ."
+          chmod 755 hub-linux-amd64
+          sha256sum hub-linux-amd64 > hub-linux-amd64.sha256
+          cat hub-linux-amd64.sha256
+      - name: Publish deploy release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="deploy-${GITHUB_SHA}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" hub-linux-amd64 hub-linux-amd64.sha256 --clobber
+          else
+            gh release create "$TAG" hub-linux-amd64 hub-linux-amd64.sha256 \
+              --title "Hub deploy ${GITHUB_SHA::7}" \
+              --notes "Automated Hub build for commit ${GITHUB_SHA}."
+          fi

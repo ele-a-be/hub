@@ -155,6 +155,46 @@ type DeploymentRecord struct {
 	UpdatedAt       time.Time            `json:"updated_at"`
 }
 
+type SystemRevision struct {
+	SHA        string    `json:"sha"`
+	URL        string    `json:"url,omitempty"`
+	SHA256     string    `json:"sha256,omitempty"`
+	Backups    []string  `json:"backups,omitempty"`
+	DeployedAt time.Time `json:"deployed_at"`
+}
+
+type HostDeployResult struct {
+	DeploymentID string            `json:"deployment_id"`
+	SHA          string            `json:"sha"`
+	OK           bool              `json:"ok"`
+	Error        string            `json:"error,omitempty"`
+	Hosts        map[string]string `json:"hosts,omitempty"`
+	FinishedAt   time.Time         `json:"finished_at,omitempty"`
+}
+
+type SystemDeploymentRecord struct {
+	ID              string            `json:"id"`
+	Repo            string            `json:"repo"`
+	Target          string            `json:"target,omitempty"`
+	SHA             string            `json:"sha"`
+	Status          string            `json:"status"`
+	Phase           string            `json:"phase,omitempty"`
+	Error           string            `json:"error,omitempty"`
+	Summary         string            `json:"summary,omitempty"`
+	RequestID       string            `json:"request_id,omitempty"`
+	ReleaseURL      string            `json:"release_url,omitempty"`
+	ArtifactSHA256  string            `json:"artifact_sha256,omitempty"`
+	AgentResult     *HostDeployResult `json:"agent_result,omitempty"`
+	RollbackBackups []string          `json:"rollback_backups,omitempty"`
+	Revisions       []SystemRevision  `json:"revisions,omitempty"`
+	RollbackOf      string            `json:"rollback_of,omitempty"`
+	Attempts        int               `json:"attempts,omitempty"`
+	NextAttemptAt   *time.Time        `json:"next_attempt_at,omitempty"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
+	FinishedAt      *time.Time        `json:"finished_at,omitempty"`
+}
+
 type persistentState struct {
 	UserHandle        string                   `json:"user_handle"`
 	Credentials       []CredentialRecord       `json:"credentials"`
@@ -163,6 +203,7 @@ type persistentState struct {
 	Tasks             []TaskRecord             `json:"tasks"`
 	Repos             []RepoRecord             `json:"repos,omitempty"`
 	Deployments       []DeploymentRecord       `json:"deployments"`
+	SystemDeployments []SystemDeploymentRecord `json:"system_deployments,omitempty"`
 	GitHubEvents      []GitHubEventRecord      `json:"github_events,omitempty"`
 	VAPIDPublicKey    string                   `json:"vapid_public_key"`
 	VAPIDPrivateKey   string                   `json:"vapid_private_key"`
@@ -200,6 +241,9 @@ func newStore(dataDir string) (*Store, error) {
 	}
 	if s.data.Deployments == nil {
 		s.data.Deployments = []DeploymentRecord{}
+	}
+	if s.data.SystemDeployments == nil {
+		s.data.SystemDeployments = []SystemDeploymentRecord{}
 	}
 	if s.data.Repos == nil {
 		s.data.Repos = []RepoRecord{}
@@ -613,6 +657,59 @@ func (s *Store) DeleteDeployment(id string) error {
 		}
 	}
 	return errors.New("deployment not found")
+}
+
+func (s *Store) CreateSystemDeployment(record SystemDeploymentRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.data.SystemDeployments {
+		if existing.ID == record.ID {
+			return errors.New("system deployment already exists")
+		}
+	}
+	s.data.SystemDeployments = append(s.data.SystemDeployments, record)
+	if len(s.data.SystemDeployments) > 200 {
+		s.data.SystemDeployments = s.data.SystemDeployments[len(s.data.SystemDeployments)-200:]
+	}
+	return s.saveLocked()
+}
+
+func (s *Store) ListSystemDeployments() []SystemDeploymentRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]SystemDeploymentRecord, len(s.data.SystemDeployments))
+	copy(out, s.data.SystemDeployments)
+	return out
+}
+
+func (s *Store) GetSystemDeployment(id string) (SystemDeploymentRecord, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, record := range s.data.SystemDeployments {
+		if record.ID == id {
+			return record, true
+		}
+	}
+	return SystemDeploymentRecord{}, false
+}
+
+func (s *Store) UpdateSystemDeployment(id string, mutate func(*SystemDeploymentRecord) error) (SystemDeploymentRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.data.SystemDeployments {
+		if s.data.SystemDeployments[i].ID != id {
+			continue
+		}
+		if err := mutate(&s.data.SystemDeployments[i]); err != nil {
+			return SystemDeploymentRecord{}, err
+		}
+		s.data.SystemDeployments[i].UpdatedAt = time.Now().UTC()
+		if err := s.saveLocked(); err != nil {
+			return SystemDeploymentRecord{}, err
+		}
+		return s.data.SystemDeployments[i], nil
+	}
+	return SystemDeploymentRecord{}, errors.New("system deployment not found")
 }
 
 func (s *Store) AddGitHubEvent(record GitHubEventRecord) error {

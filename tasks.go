@@ -21,8 +21,9 @@ type TaskManager struct {
 	github  *githubAppService
 	cfg     config
 
-	resources   func() hostResources
-	queuedAlert func(TaskRecord)
+	resources     func() hostResources
+	queuedAlert   func(TaskRecord)
+	systemDeploys *SystemDeployManager
 }
 
 type taskRequest struct {

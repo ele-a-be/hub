@@ -555,6 +555,10 @@ func (m *TaskManager) pollMerge(ctx context.Context, task TaskRecord) {
 }
 
 func (m *TaskManager) pollDeploy(ctx context.Context, task TaskRecord) {
+	if _, system := systemTarget(task.Repo); system && m.systemDeploys != nil {
+		m.pollSystemDeploy(ctx, task)
+		return
+	}
 	if !m.isAppRepo(task.Repo) {
 		m.finishAfterDeploy(ctx, task)
 		return
@@ -586,6 +590,39 @@ func (m *TaskManager) pollDeploy(ctx context.Context, task TaskRecord) {
 			m.failTask(task.ID, "automation: production workflow failed: "+strings.Join(checks.Details, "; "))
 			return
 		}
+	}
+}
+
+func (m *TaskManager) pollSystemDeploy(ctx context.Context, task TaskRecord) {
+	if stageExpired(task, 2*time.Hour) {
+		m.failTask(task.ID, "automation: system deployment timed out")
+		return
+	}
+	if task.MergeSHA == "" {
+		m.failTask(task.ID, "automation: merged commit SHA is missing")
+		return
+	}
+	record, err := m.systemDeploys.Ensure(task.Repo, task.MergeSHA)
+	if err != nil {
+		m.failTask(task.ID, "automation: system deploy: "+err.Error())
+		return
+	}
+	switch record.Status {
+	case "running":
+		if record.SHA != task.MergeSHA {
+			return
+		}
+		updated, err := m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
+			t.ProductionURL = record.Target
+			return nil
+		})
+		if err == nil {
+			m.finishAfterDeploy(ctx, updated)
+		}
+	case "failed":
+		m.failTask(task.ID, "automation: system deploy failed: "+record.Error)
+	case "rolled_back":
+		m.failTask(task.ID, "automation: system deploy failed and was rolled back: "+record.Error)
 	}
 }
 

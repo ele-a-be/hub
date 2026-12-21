@@ -107,7 +107,7 @@ func (d *DeployManager) cleanup(parent context.Context) {
 	}
 }
 
-func (d *DeployManager) deployHandler(kb *KnowledgeBase, githubApp *githubAppService, tasks *TaskManager) http.Handler {
+func (d *DeployManager) deployHandler(kb *KnowledgeBase, githubApp *githubAppService, tasks *TaskManager, systemDeploys *SystemDeployManager) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/deployments/preview", d.handleDeployPreview)
 	mux.HandleFunc("POST /api/deployments/production", d.handleDeployProduction)
@@ -117,6 +117,9 @@ func (d *DeployManager) deployHandler(kb *KnowledgeBase, githubApp *githubAppSer
 	if githubApp != nil {
 		mux.HandleFunc("POST /api/github/webhook", githubApp.handleWebhook)
 		mux.HandleFunc("POST /api/github/mcp", githubApp.mcpHandler(d.cfg))
+	}
+	if systemDeploys != nil {
+		systemDeploys.registerInternalRoutes(mux)
 	}
 	if tasks != nil {
 		mux.HandleFunc("POST /api/internal/repos", func(w http.ResponseWriter, r *http.Request) {

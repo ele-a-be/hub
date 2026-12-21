@@ -28,7 +28,30 @@
     created_at: string;
   };
 
+  type SystemRevision = {
+    sha: string;
+    url?: string;
+    sha256?: string;
+    deployed_at: string;
+  };
+
+  type SystemDeployment = {
+    id: string;
+    repo: string;
+    target?: string;
+    sha: string;
+    status: string;
+    phase?: string;
+    error?: string;
+    summary?: string;
+    rollback_of?: string;
+    revisions?: SystemRevision[];
+    created_at: string;
+    finished_at?: string;
+  };
+
   let deployments = $state<Deployment[]>([]);
+  let systemDeployments = $state<SystemDeployment[]>([]);
   let loading = $state(true);
   let error = $state('');
   let busyId = $state('');
@@ -43,8 +66,12 @@
 
   async function load() {
     try {
-      const data = await getJSON<{ deployments: Deployment[] }>('/api/deployments');
+      const [data, systemData] = await Promise.all([
+        getJSON<{ deployments: Deployment[] }>('/api/deployments'),
+        getJSON<{ deployments: SystemDeployment[] }>('/api/system/deployments'),
+      ]);
       deployments = data.deployments;
+      systemDeployments = systemData.deployments ?? [];
       error = '';
     } catch (err) {
       error = err instanceof Error ? err.message : 'Unable to load deployments';
@@ -76,6 +103,28 @@
     } finally {
       busyRollbackId = '';
     }
+  }
+
+  async function rollbackSystem(id: string) {
+    busyRollbackId = id;
+    error = '';
+    try {
+      await getJSON(`/api/system/deployments/${id}/rollback`, { method: 'POST' });
+      await load();
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Unable to roll back system deployment';
+    } finally {
+      busyRollbackId = '';
+    }
+  }
+
+  function systemPrevious(deployment: SystemDeployment): SystemRevision | null {
+    if (!deployment.revisions || deployment.revisions.length === 0) return null;
+    for (let i = deployment.revisions.length - 1; i >= 0; i--) {
+      const revision = deployment.revisions[i];
+      if (revision.sha && revision.sha !== deployment.sha) return revision;
+    }
+    return null;
   }
 
   function previousRevision(deployment: Deployment): Revision | null {
@@ -211,6 +260,71 @@
               {/if}
             {/if}
             <p class="mt-2 truncate font-mono text-[10px] text-zinc-600">{deployment.image}</p>
+          </article>
+        {/each}
+      </div>
+    {/if}
+  </div>
+
+  <div class="mt-8 border-t border-white/6 pt-6">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h3 class="text-sm font-medium text-white">System deployments</h3>
+        <p class="mt-1 text-xs leading-5 text-zinc-500">
+          Config-as-code deployments for <code class="text-zinc-400">gaming</code> (towerd apply/restore on r4tchet),
+          <code class="text-zinc-400">towerd</code> (release self-update), <code class="text-zinc-400">hub</code>
+          (verified binary self-update with health check) and <code class="text-zinc-400">nixos</code> (vps1,
+          tower_worker and cl4nk rebuild via the deploy agent). Failures roll back automatically when a previous
+          revision exists.
+        </p>
+      </div>
+      <span class="text-[11px] text-zinc-600">{systemDeployments.length} recent</span>
+    </div>
+    {#if systemDeployments.length === 0}
+      <div class="mt-4 rounded-xl border border-dashed border-white/10 bg-black/10 px-4 py-6 text-center">
+        <p class="text-xs text-zinc-400">No system deployments yet.</p>
+      </div>
+    {:else}
+      <div class="mt-4 grid gap-3 lg:grid-cols-2">
+        {#each systemDeployments as deployment (deployment.id)}
+          <article class="rounded-xl border border-white/6 bg-black/20 p-4">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium ${tone(deployment.status)}`}>
+                    <span class={`h-1.5 w-1.5 rounded-full ${deployment.status === 'running' ? 'bg-emerald-400' : deployment.status === 'failed' ? 'bg-rose-400' : 'bg-amber-300'}`}></span>
+                    {deployment.status}
+                  </span>
+                  <span class="rounded-full border border-sky-400/20 bg-sky-400/10 px-2 py-0.5 text-[10px] font-medium text-sky-300">system</span>
+                  {#if deployment.rollback_of}
+                    <span class="rounded-full border border-amber-300/20 bg-amber-300/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">rollback</span>
+                  {/if}
+                  <span class="font-mono text-[10px] text-zinc-500">{deployment.repo}@{deployment.sha.slice(0, 7)}{deployment.target ? ` · ${deployment.target}` : ''}</span>
+                </div>
+                {#if deployment.summary}
+                  <p class="mt-2 text-[11px] leading-5 text-zinc-300">{deployment.summary}</p>
+                {/if}
+                {#if deployment.phase && deployment.status !== 'running'}
+                  <p class="mt-1 text-[11px] text-zinc-500">{deployment.phase}</p>
+                {/if}
+              </div>
+              <span class="shrink-0 text-[10px] text-zinc-600">{formatTime(deployment.created_at)}</span>
+            </div>
+            {#if deployment.error}
+              <p class="mt-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-[11px] leading-5 text-rose-200">{deployment.error}</p>
+            {/if}
+            {#if (deployment.status === 'running' || deployment.status === 'failed') && systemPrevious(deployment)}
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  onclick={() => rollbackSystem(deployment.id)}
+                  disabled={busyRollbackId === deployment.id}
+                  class="rounded-full border border-amber-300/20 bg-amber-300/10 px-3 py-1.5 text-[11px] font-medium text-amber-200 transition hover:bg-amber-300/15 disabled:opacity-50"
+                >
+                  {busyRollbackId === deployment.id ? 'Rolling back…' : `Rollback to ${systemPrevious(deployment)!.sha.slice(0, 7)}`}
+                </button>
+                <span class="text-[10px] text-zinc-600">{deployment.revisions?.length ?? 0} revisions</span>
+              </div>
+            {/if}
           </article>
         {/each}
       </div>

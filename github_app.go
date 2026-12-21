@@ -59,6 +59,8 @@ type githubAppService struct {
 	installationID  int64
 	appPermissions  map[string]string
 	installationTok map[string]cachedInstallationToken
+
+	onPush func(repo, sha string)
 }
 
 func newGitHubAppService(store *Store, cfg config) (*githubAppService, error) {
@@ -357,6 +359,7 @@ func (s *githubAppService) handleWebhook(w http.ResponseWriter, r *http.Request)
 	var payload struct {
 		Action     string `json:"action"`
 		Ref        string `json:"ref"`
+		After      string `json:"after"`
 		Repository struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
@@ -392,6 +395,9 @@ func (s *githubAppService) handleWebhook(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	log.Printf("github: event %s repo=%s action=%s delivery=%s", eventName, record.Repo, record.Action, delivery)
+	if eventName == "push" && payload.Ref == "refs/heads/main" && payload.After != "" && s.onPush != nil {
+		go s.onPush(payload.Repository.FullName, payload.After)
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 

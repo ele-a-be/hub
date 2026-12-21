@@ -48,6 +48,8 @@ func defaultRepoKind(slug string) string {
 		return "tool"
 	case "nixos":
 		return "infrastructure"
+	case "gaming":
+		return "gaming"
 	default:
 		return "app"
 	}
@@ -55,7 +57,7 @@ func defaultRepoKind(slug string) string {
 
 func defaultManagedRepos(raw string) []RepoRecord {
 	if strings.TrimSpace(raw) == "" {
-		raw = "app-template,hub,nixos,knowledge"
+		raw = "app-template,hub,nixos,knowledge,gaming,towerd"
 	}
 	seen := map[string]bool{}
 	out := make([]RepoRecord, 0)

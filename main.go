@@ -75,6 +75,11 @@ type config struct {
 	kbCaptureEnabled          bool
 	githubMcpTokenFile        string
 	githubMcpURL              string
+	towerdOpsURL              string
+	towerdOpsTokenFile        string
+	hostDeployTokenFile       string
+	deployStateDir            string
+	deployPublicURL           string
 }
 
 type hostInfo struct {
@@ -167,12 +172,17 @@ func main() {
 		githubAppFile:             env("HUB_GITHUB_APP_FILE", "/var/lib/hub/github-app.json"),
 		githubAPIBase:             env("HUB_GITHUB_API_BASE", "https://api.github.com"),
 		githubWebhookURL:          env("HUB_GITHUB_WEBHOOK_URL", "https://deploy.ele-a-be.com/api/github/webhook"),
-		managedReposRaw:           env("HUB_MANAGED_REPOS", "app-template,hub,nixos,knowledge"),
+		managedReposRaw:           env("HUB_MANAGED_REPOS", "app-template,hub,nixos,knowledge,gaming,towerd"),
 		automationEnabled:         envBool("HUB_AUTOMATION_ENABLED", true),
 		automationMaxFixAttempts:  envInt("HUB_AUTOMATION_MAX_FIX_ATTEMPTS", 2),
 		kbCaptureEnabled:          envBool("HUB_KB_CAPTURE_ENABLED", true),
 		githubMcpTokenFile:        env("HUB_GITHUB_MCP_TOKEN_FILE", "/run/secrets/github_mcp_token"),
 		githubMcpURL:              env("HUB_GITHUB_MCP_URL", "https://api.githubcopilot.com/mcp/"),
+		towerdOpsURL:              env("HUB_TOWERD_OPS_URL", "http://100.82.145.15:47991"),
+		towerdOpsTokenFile:        env("HUB_TOWERD_OPS_TOKEN_FILE", "/run/secrets/towerd_ops_token"),
+		hostDeployTokenFile:       env("HUB_HOST_DEPLOY_TOKEN_FILE", "/run/secrets/host_deploy_token"),
+		deployStateDir:            env("HUB_DEPLOY_STATE_DIR", "/var/lib/hub/deploy"),
+		deployPublicURL:           env("HUB_DEPLOY_PUBLIC_URL", "https://deploy.ele-a-be.com"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -212,6 +222,12 @@ func main() {
 	}
 	health := newHealthMonitor(store, pushes, cfg)
 	deploys.notify = health.sendAlert
+	systemDeploys := newSystemDeployManager(store, workers, githubApp, cfg)
+	systemDeploys.notify = health.sendAlert
+	tasks.systemDeploys = systemDeploys
+	githubApp.onPush = func(repo, sha string) {
+		systemDeploys.Enqueue(repo, sha)
+	}
 
 	staticFS, err := fs.Sub(webAssets, "web/dist")
 	if err != nil {
@@ -232,6 +248,7 @@ func main() {
 	kb.registerRoutes(mux, auth)
 	githubApp.registerRoutes(mux, auth)
 	deploys.registerRoutes(mux, auth)
+	systemDeploys.registerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
 		if err != nil {
@@ -314,7 +331,7 @@ func main() {
 	}
 	deployServer := &http.Server{
 		Addr:              cfg.deployAddr,
-		Handler:           deploys.deployHandler(kb, githubApp, tasks),
+		Handler:           deploys.deployHandler(kb, githubApp, tasks, systemDeploys),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      5 * time.Minute,
@@ -326,6 +343,7 @@ func main() {
 	go tasks.Run(ctx)
 	go tasks.RunMaintenance(ctx)
 	go deploys.Run(ctx)
+	go systemDeploys.Run(ctx)
 	go health.Run(ctx)
 	go func() {
 		log.Printf("hub proxy listening on %s (preview=%s, apps=%s)", cfg.proxyAddr, cfg.previewDomain, cfg.appsDomain)
