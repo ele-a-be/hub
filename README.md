@@ -4,7 +4,7 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.16.0)
+## Current slice (v0.16.1)
 
 - **Flash-only automation model**: DeepSeek V4.1 Flash (`deepseek-v4.1-flash`,
   `variant: "max"`) through `opencode-go` for Plan, Build, reviewer and
@@ -51,6 +51,14 @@ OpenCode Go usage, previews, agents and the knowledge base.
   success it runs a knowledge-capture session on `ele-a-be/knowledge`
   (`HUB_KB_CAPTURE_ENABLED`, default true) that lints, commits and pushes.
   Stages are persisted (`stage`, `head_sha`, `merge_sha`, `review_*`, `kb_*`).
+- **Maintenance loop**: every 5 minutes the Hub merges open Dependabot pull
+  requests in managed repositories once all commit checks are green
+  (squash merge via the App token, Web Push + email on merge), and every 6
+  hours prunes clean merged `.worktrees` entries older than 2 days and clean
+  repository clones unused for 14 days on idle heavy workers (never dirty,
+  unpublished or active work). App dependencies are kept current by
+  Dependabot (`.github/dependabot.yml` in template/hub/nixos) through the same
+  checks gate.
 - Go backend with embedded Svelte 5 + Tailwind frontend (single binary).
 - Dashboard resilience: `/api/usage` caches successful upstream replies for
   60 s and serves cached data up to 15 min on upstream failures so multiple
@@ -79,9 +87,9 @@ OpenCode Go usage, previews, agents and the knowledge base.
   audit logs with client IP/status/duration for deploy/MCP requests.
 - **Multi-tier worker routing**: workers are configurable in preference
   order: `vps-local` (kind `light`, resource-gated on host MemAvailable and
-  1-minute load, only generic `/home/lucas` workspace), `tower-worker` (kind
+  1-minute load, only generic `/home/lucas/ele-a-be` workspace), `tower-worker` (kind
   `heavy`), `laptop` (kind `laptop`). Task `worker_class` is `auto` (generic
-  `/home/lucas` → light, repo subdirs → heavy), `light`, or `heavy`; light
+  `/home/lucas/ele-a-be` → light, repo subdirs → heavy), `light`, or `heavy`; light
   tasks try VPS → tower → laptop, heavy tasks skip VPS; one task per worker.
   Worker health checks run in parallel. When no eligible worker is online a
   queued task is marked once (`queued_notified_at`) and Web Push + email

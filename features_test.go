@@ -50,13 +50,13 @@ func TestModelRefAlwaysFlashMax(t *testing.T) {
 func TestResolveRepoSelection(t *testing.T) {
 	repos := defaultManagedRepos("")
 	cases := []struct {
-		name       string
-		requested  string
-		prompt     string
-		wantSlug   string
-		ambiguous  bool
-		matches    int
-		expectErr  bool
+		name      string
+		requested string
+		prompt    string
+		wantSlug  string
+		ambiguous bool
+		matches   int
+		expectErr bool
 	}{
 		{"auto unique", "auto", "Fix the hub dashboard", "hub", false, 1, false},
 		{"auto knowledge", "", "Repair the knowledge lint workflow", "knowledge", false, 1, false},
@@ -253,7 +253,7 @@ func TestFormHandlersForwardToWorker(t *testing.T) {
 		ID: "tsk_form", Title: "Plan", Prompt: "p", Directory: workspaceRoot, Model: "flash", Agent: "plan",
 		WorkerID: "test-worker", SessionID: "sess1", Status: "waiting", Repo: "ele-a-be/hub",
 		PendingForm: &PendingForm{ID: "frm_1", Title: "Questions", Fields: fields, AskedAt: now},
-		CreatedAt: now, UpdatedAt: now,
+		CreatedAt:   now, UpdatedAt: now,
 	}
 	if err := store.CreateTask(task); err != nil {
 		t.Fatalf("CreateTask: %v", err)
@@ -557,6 +557,27 @@ func TestCommitChecksSummary(t *testing.T) {
 	}
 	if summary.Total != 4 || summary.Failed != 0 || summary.Pending != 1 || summary.Passed != 3 || summary.Complete() {
 		t.Fatalf("unexpected summary: %+v", summary)
+	}
+}
+
+func TestGithubMcpToolReadOnlyAndDependabotLogin(t *testing.T) {
+	for _, name := range []string{"get_file_contents", "list_issues", "pull_request_read", "issue_read", "actions_list", "actions_get", "search_code"} {
+		if !githubMcpToolIsReadOnly(name) {
+			t.Fatalf("read-only tool rejected: %s", name)
+		}
+	}
+	for _, name := range []string{"create_issue", "update_pull_request", "delete_file", "merge_pull_request", "push_files", "fork_repository", "add_label", "rerun_workflow", "set_secret"} {
+		if githubMcpToolIsReadOnly(name) {
+			t.Fatalf("mutating tool allowed: %s", name)
+		}
+	}
+	for _, login := range []string{"dependabot[bot]", "app/dependabot", "Dependabot"} {
+		if !isDependabotLogin(login) {
+			t.Fatalf("dependabot login rejected: %s", login)
+		}
+	}
+	if isDependabotLogin("lucas") {
+		t.Fatalf("human login treated as dependabot")
 	}
 }
 

@@ -592,9 +592,9 @@ func (m *TaskManager) handleListRepos(w http.ResponseWriter, _ *http.Request) {
 	repos := m.store.ListRepos()
 	sort.SliceStable(repos, func(i, j int) bool { return repos[i].Slug < repos[j].Slug })
 	writeJSON(w, http.StatusOK, map[string]any{
-		"repos":    repos,
-		"root":     workspaceRoot,
-		"generic":  "generic",
+		"repos":   repos,
+		"root":    workspaceRoot,
+		"generic": "generic",
 	})
 }
 

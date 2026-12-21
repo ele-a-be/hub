@@ -10,26 +10,25 @@ import (
 	"time"
 )
 
-var githubMcpMutatingVerbs = map[string]bool{
-	"add": true, "approve": true, "archive": true, "assign": true, "cancel": true,
-	"close": true, "create": true, "decline": true, "delete": true, "deploy": true,
-	"dismiss": true, "dispatch": true, "edit": true, "enable": true, "fork": true,
-	"label": true, "lock": true, "mark": true, "merge": true, "modify": true,
-	"move": true, "patch": true, "pin": true, "push": true, "remove": true,
-	"reopen": true, "replace": true, "request": true, "rerun": true, "resolve": true,
-	"run": true, "set": true, "star": true, "submit": true, "transfer": true,
-	"trigger": true, "unarchive": true, "unlabel": true, "unlock": true, "unpin": true,
-	"unstar": true, "update": true, "upload": true, "write": true,
-}
-
+// githubMcpToolIsReadOnly uses a strict allowlist of read tool prefixes.
+// Anything unknown (including mutating or future tools) is denied until it is
+// explicitly classified as read-only here.
 func githubMcpToolIsReadOnly(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
-	for _, token := range strings.FieldsFunc(lower, func(r rune) bool { return r == '_' || r == '-' || r == '.' }) {
-		if githubMcpMutatingVerbs[token] {
-			return false
+	if lower == "" {
+		return false
+	}
+	for _, prefix := range []string{"get_", "list_", "search_", "read_"} {
+		if strings.HasPrefix(lower, prefix) && len(lower) > len(prefix) {
+			return true
 		}
 	}
-	return lower != ""
+	for _, suffix := range []string{"_get", "_list", "_read"} {
+		if strings.HasSuffix(lower, suffix) && len(lower) > len(suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func rpcErrorResponse(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {

@@ -324,6 +324,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go tasks.Run(ctx)
+	go tasks.RunMaintenance(ctx)
 	go deploys.Run(ctx)
 	go health.Run(ctx)
 	go func() {

@@ -109,19 +109,19 @@ func (m *TaskManager) createRepoAndTask(ctx context.Context, req createRepoReque
 	now := time.Now().UTC()
 	taskID := "tsk_" + randomToken(9)
 	task := TaskRecord{
-		ID:          taskID,
-		Title:       truncate("Build: "+source.Title, 120),
-		Prompt:      "Implement the approved plan below. Original request:\n" + source.Prompt + "\n\nApproved plan:\n" + source.Summary,
-		Directory:   repoDirectory(fullName),
-		Repo:        fullName,
-		Branch:      workspaceBranch + taskID,
-		Model:       "flash",
-		Agent:       "build",
-		WorkerClass: "auto",
-		Status:      "queued",
+		ID:           taskID,
+		Title:        truncate("Build: "+source.Title, 120),
+		Prompt:       "Implement the approved plan below. Original request:\n" + source.Prompt + "\n\nApproved plan:\n" + source.Summary,
+		Directory:    repoDirectory(fullName),
+		Repo:         fullName,
+		Branch:       workspaceBranch + taskID,
+		Model:        "flash",
+		Agent:        "build",
+		WorkerClass:  "auto",
+		Status:       "queued",
 		SourcePlanID: source.ID,
-		CreatedAt:   now,
-		UpdatedAt:   now,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 	if err := m.store.CreateTask(task); err != nil {
 		return repo, nil, err

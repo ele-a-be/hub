@@ -405,10 +405,10 @@ func (s *githubAppService) getRepo(ctx context.Context, token, fullName string) 
 func (s *githubAppService) createRepoFromTemplate(ctx context.Context, token, slug string, private bool, description string) (githubRepoInfo, error) {
 	var info githubRepoInfo
 	payload := map[string]any{
-		"owner":               workspaceOrg,
-		"name":                slug,
-		"description":         description,
-		"private":             private,
+		"owner":                workspaceOrg,
+		"name":                 slug,
+		"description":          description,
+		"private":              private,
 		"include_all_branches": false,
 	}
 	raw, _, err := s.doGitHub(ctx, token, http.MethodPost, "/repos/"+workspaceOrg+"/app-template/generate", payload)
@@ -420,7 +420,7 @@ func (s *githubAppService) createRepoFromTemplate(ctx context.Context, token, sl
 	}
 	repo := workspaceOrg + "/" + slug
 	_, _, _ = s.doGitHub(ctx, token, http.MethodPut, "/repos/"+repo+"/actions/permissions", map[string]any{
-		"enabled":        true,
+		"enabled":         true,
 		"allowed_actions": "all",
 	})
 	_, _, _ = s.doGitHub(ctx, token, http.MethodPut, "/repos/"+repo+"/actions/permissions/workflow", map[string]any{
@@ -431,15 +431,33 @@ func (s *githubAppService) createRepoFromTemplate(ctx context.Context, token, sl
 }
 
 type githubPullRequestInfo struct {
-	Number  int    `json:"number"`
-	HTMLURL string `json:"html_url"`
-	State   string `json:"state"`
-	Merged  bool   `json:"merged"`
-	Head    struct {
+	Number    int    `json:"number"`
+	HTMLURL   string `json:"html_url"`
+	State     string `json:"state"`
+	Title     string `json:"title"`
+	Merged    bool   `json:"merged"`
+	Draft     bool   `json:"draft"`
+	Mergeable *bool  `json:"mergeable"`
+	User      struct {
+		Login string `json:"login"`
+	} `json:"user"`
+	Head struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`
 	} `json:"head"`
 	MergeCommitSHA string `json:"merge_commit_sha"`
+}
+
+func (s *githubAppService) listOpenPullRequests(ctx context.Context, token, repo string) ([]githubPullRequestInfo, error) {
+	raw, _, err := s.doGitHub(ctx, token, http.MethodGet, "/repos/"+repo+"/pulls?state=open&per_page=50", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []githubPullRequestInfo
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (s *githubAppService) findOpenPullRequest(ctx context.Context, token, repo, branch string) (githubPullRequestInfo, bool, error) {
@@ -519,11 +537,11 @@ func (s *githubAppService) commentPullRequest(ctx context.Context, token, repo s
 }
 
 type githubChecksSummary struct {
-	Total      int
-	Passed     int
-	Failed     int
-	Pending    int
-	Details    []string
+	Total   int
+	Passed  int
+	Failed  int
+	Pending int
+	Details []string
 }
 
 func (c githubChecksSummary) Complete() bool {

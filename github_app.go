@@ -63,11 +63,11 @@ type githubAppService struct {
 
 func newGitHubAppService(store *Store, cfg config) (*githubAppService, error) {
 	service := &githubAppService{
-		store:      store,
-		cfg:        cfg,
-		apiBase:    strings.TrimRight(cfg.githubAPIBase, "/"),
-		githubBase: "https://github.com",
-		filePath:   cfg.githubAppFile,
+		store:           store,
+		cfg:             cfg,
+		apiBase:         strings.TrimRight(cfg.githubAPIBase, "/"),
+		githubBase:      "https://github.com",
+		filePath:        cfg.githubAppFile,
 		client:          &http.Client{Timeout: 15 * time.Second},
 		states:          map[string]time.Time{},
 		installationTok: map[string]cachedInstallationToken{},
