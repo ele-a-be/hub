@@ -81,6 +81,9 @@ type config struct {
 	deployStateDir            string
 	deployPublicURL           string
 	gamingBenchmarkGate       bool
+	gamingWorkerID            string
+	gamingRepoDir             string
+	gamingCLIPath             string
 }
 
 type hostInfo struct {
@@ -185,6 +188,9 @@ func main() {
 		deployStateDir:            env("HUB_DEPLOY_STATE_DIR", "/var/lib/hub/deploy"),
 		deployPublicURL:           env("HUB_DEPLOY_PUBLIC_URL", "https://deploy.ele-a-be.com"),
 		gamingBenchmarkGate:       envBool("HUB_GAMING_BENCHMARK_GATE", true),
+		gamingWorkerID:            env("HUB_GAMING_WORKER_ID", "laptop"),
+		gamingRepoDir:             env("HUB_GAMING_REPO_DIR", "/home/lucas/src/gaming"),
+		gamingCLIPath:             env("HUB_GAMING_CLI", "/home/lucas/.local/share/ele-a-be/gaming-venv/bin/cli-anything-gaming"),
 	}
 
 	store, err := newStore(cfg.dataDir)
@@ -227,6 +233,7 @@ func main() {
 	systemDeploys := newSystemDeployManager(store, workers, githubApp, cfg)
 	systemDeploys.notify = health.sendAlert
 	tasks.systemDeploys = systemDeploys
+	gaming := newGamingManager(cfg, workers, pushes)
 	githubApp.onPush = func(repo, sha string) {
 		systemDeploys.Enqueue(repo, sha)
 	}
@@ -251,6 +258,7 @@ func main() {
 	githubApp.registerRoutes(mux, auth)
 	deploys.registerRoutes(mux, auth)
 	systemDeploys.registerRoutes(mux, auth)
+	gaming.registerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
 		if err != nil {

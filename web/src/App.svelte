@@ -6,6 +6,7 @@
   import DeploymentsPanel from './lib/DeploymentsPanel.svelte';
   import GitHubPanel from './lib/GitHubPanel.svelte';
   import KnowledgePanel from './lib/KnowledgePanel.svelte';
+  import GamingPanel from './lib/GamingPanel.svelte';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './lib/webauthn';
 
   type Meter = { status?: string; percent?: number; resetsAt?: string };
@@ -521,6 +522,8 @@
           {/if}
         </article>
       </section>
+
+      <GamingPanel />
 
       <section class="grid grid-cols-1 gap-4 md:grid-cols-3">
         <article class="rounded-2xl border border-white/8 bg-white/[0.03] p-5">

@@ -8,7 +8,7 @@
     let
       systems = [ "x86_64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0.17.0";
+      version = "0.18.0";
     in
     {
       packages = forAll (

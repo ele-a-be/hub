@@ -4,7 +4,23 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.16.2)
+## Current slice (v0.18.0)
+
+- **Gaming lab panel (mobile-first)**: authenticated `GET /api/gaming/status`
+  aggregates towerd (VM/busy/GPU), host rotation (Vibepollo/Rubylight
+  services, processes, active session, paired clients and exposed apps), TV
+  ADB/WireGuard/ping/client versions and the latest benchmark runs/summary.
+  `POST /api/gaming/jobs` validates an allowlisted action (`preflight`,
+  `tv_ensure`, `tv_network`, `host_activate`, `host_configure`, `host_backup`,
+  `restore_hosts`, `pair`, `cleanup`, `stream_run`, `matrix_run`) and executes
+  it through the laptop worker on `cl4nk` using the same
+  `cli-anything-gaming` harness as the agent; one job runs at a time, history
+  is persisted in `/var/lib/hub/gaming-jobs.json`, and stream/matrix completion
+  sends Web Push. The **Gaming lab** panel exposes live cards, host/client
+  controls, pairing, single-cell and matrix forms and expandable job output.
+  Config: `HUB_GAMING_WORKER_ID` (`laptop`), `HUB_GAMING_REPO_DIR`
+  (`/home/lucas/src/gaming`), `HUB_GAMING_CLI`
+  (`/home/lucas/.local/share/ele-a-be/gaming-venv/bin/cli-anything-gaming`).
 
 - **Flash-only automation model**: DeepSeek V4.1 Flash (`deepseek-v4.1-flash`,
   `variant: "max"`) through `opencode-go` for Plan, Build, reviewer and
