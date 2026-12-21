@@ -4,7 +4,26 @@ Private control plane for the ele-a-be app factory. It runs on `vps1` behind
 Tailscale Serve and is the single dashboard for hosts, backups, notifications,
 OpenCode Go usage, previews, agents and the knowledge base.
 
-## Current slice (v0.18.0)
+## Current slice (v0.19.0)
+
+- **Task cockpit, bubbles and WebSocket**: every task now has its own URL
+  `/tasks/<id>` and appears as a clickable chat-style bubble in the task list.
+  The cockpit shows live status, conversation transcript, a follow-up message
+  composer (reopens the same OpenCode session and workspace without re-running
+  auto-merge unless explicitly requested), pending forms/permissions, PR/preview
+  links, cancel/retry, and project module widgets/actions. `POST
+  /api/tasks/{id}/messages` and `POST /api/tasks/{id}/retry` back the new
+  actions; task completion notifications point to `/tasks/<id>`. `GET /api/ws`
+  is an authenticated WebSocket that pushes `task.updated` and `module.job`
+  events; the cockpit reconnects automatically and falls back to 8 s polling.
+- **Declarative project modules**: repositories can add
+  `.ele-a-be/panel.json` to declare status command, widgets (`cards`, `metrics`,
+  `table`, `markdown`) and allowlisted actions (`params` select/text/number/
+  boolean, timeouts, `dangerous` confirmation). Hub validates the manifest,
+  executes commands through the task worker in the task workspace, caches
+  status briefly, persists action jobs in `/var/lib/hub/module-jobs.json`, and
+  falls back to the generic cockpit when no manifest exists. Gaming is the
+  first module (`gaming/.ele-a-be/panel.json`).
 
 - **Gaming lab panel (mobile-first)**: authenticated `GET /api/gaming/status`
   aggregates towerd (VM/busy/GPU), host rotation (Vibepollo/Rubylight

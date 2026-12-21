@@ -7,6 +7,7 @@
   import GitHubPanel from './lib/GitHubPanel.svelte';
   import KnowledgePanel from './lib/KnowledgePanel.svelte';
   import GamingPanel from './lib/GamingPanel.svelte';
+  import TaskCockpit from './lib/TaskCockpit.svelte';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './lib/webauthn';
 
   type Meter = { status?: string; percent?: number; resetsAt?: string };
@@ -36,6 +37,7 @@
     user: { name: string; display_name: string };
   };
 
+  let taskId = $state('');
   let auth = $state<AuthStatus | null>(null);
   let authLoading = $state(true);
   let authError = $state<string | null>(null);
@@ -82,6 +84,11 @@
       throw new Error((body as { error?: string }).error || `HTTP ${response.status}`);
     }
     return body as T;
+  }
+
+  function syncRoute() {
+    const match = window.location.pathname.match(/^\/tasks\/([^/]+)\/?$/);
+    taskId = match ? decodeURIComponent(match[1]) : '';
   }
 
   async function loadAuth() {
@@ -321,11 +328,14 @@
   }
 
   onMount(() => {
+    syncRoute();
+    window.addEventListener('popstate', syncRoute);
     loadAuth();
     const timer = setInterval(() => {
       if (auth?.authenticated) void refreshData();
     }, 15000);
     return () => {
+      window.removeEventListener('popstate', syncRoute);
       clearInterval(timer);
       if (retryTimer !== null) clearTimeout(retryTimer);
     };
@@ -389,6 +399,9 @@
     </header>
 
     <main class="mx-auto max-w-6xl space-y-8 px-5 py-8 sm:py-10">
+      {#if taskId}
+        <TaskCockpit taskId={taskId} />
+      {:else}
       <section class="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
         <div class="space-y-3">
           <div class="flex flex-wrap items-center gap-2">
@@ -663,6 +676,7 @@
         <span>ele-a-be Hub · {overview?.meta.from_email ?? 'Ele-a-be Alerts <alerts@ele-a-be.com>'}</span>
         <span>{overview?.generated_at ? `State at ${new Date(overview.generated_at).toLocaleTimeString()}` : 'Private by design'}</span>
       </footer>
+      {/if}
     </main>
   </div>
 {/if}

@@ -126,6 +126,8 @@ type TaskRecord struct {
 	LastTokenAt        *time.Time          `json:"last_token_at,omitempty"`
 	FinishedAt         *time.Time          `json:"finished_at,omitempty"`
 	QueuedNotifiedAt   *time.Time          `json:"queued_notified_at,omitempty"`
+	PanelURL           string              `json:"panel_url,omitempty"`
+	FollowUp           bool                `json:"follow_up,omitempty"`
 }
 
 type DeploymentRevision struct {
@@ -212,9 +214,23 @@ type persistentState struct {
 }
 
 type Store struct {
-	mu   sync.Mutex
-	path string
-	data persistentState
+	mu       sync.Mutex
+	path     string
+	data     persistentState
+	taskHook func(TaskRecord)
+}
+
+func (s *Store) SetTaskHook(hook func(TaskRecord)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskHook = hook
+}
+
+func (s *Store) emitTask(task TaskRecord) {
+	if s.taskHook != nil {
+		snapshot := cloneTask(task)
+		go s.taskHook(snapshot)
+	}
 }
 
 func newStore(dataDir string) (*Store, error) {
@@ -453,7 +469,11 @@ func (s *Store) CreateTask(record TaskRecord) error {
 		}
 	}
 	s.data.Tasks = append(s.data.Tasks, record)
-	return s.saveLocked()
+	if err := s.saveLocked(); err != nil {
+		return err
+	}
+	s.emitTask(record)
+	return nil
 }
 
 func (s *Store) ListTasks() []TaskRecord {
@@ -491,7 +511,9 @@ func (s *Store) UpdateTask(id string, mutate func(*TaskRecord) error) (TaskRecor
 		if err := s.saveLocked(); err != nil {
 			return TaskRecord{}, err
 		}
-		return cloneTask(s.data.Tasks[i]), nil
+		updated := cloneTask(s.data.Tasks[i])
+		s.emitTask(updated)
+		return updated, nil
 	}
 	return TaskRecord{}, errors.New("task not found")
 }

@@ -200,6 +200,10 @@ func main() {
 	if err := store.EnsureRepos(defaultManagedRepos(cfg.managedReposRaw)); err != nil {
 		log.Fatalf("hub: seed managed repositories: %v", err)
 	}
+	wsHub := newWSHub()
+	store.SetTaskHook(func(task TaskRecord) {
+		wsHub.broadcast("task.updated", task.ID, decorateTask(task))
+	})
 	auth, err := newAuthService(store, cfg)
 	if err != nil {
 		log.Fatalf("hub: auth service: %v", err)
@@ -234,6 +238,7 @@ func main() {
 	systemDeploys.notify = health.sendAlert
 	tasks.systemDeploys = systemDeploys
 	gaming := newGamingManager(cfg, workers, pushes)
+	modules := newModuleManager(store, workers, cfg, wsHub)
 	githubApp.onPush = func(repo, sha string) {
 		systemDeploys.Enqueue(repo, sha)
 	}
@@ -259,6 +264,8 @@ func main() {
 	deploys.registerRoutes(mux, auth)
 	systemDeploys.registerRoutes(mux, auth)
 	gaming.registerRoutes(mux, auth)
+	modules.registerRoutes(mux, auth)
+	wsHub.registerRoutes(mux, auth)
 	mux.HandleFunc("GET /api/overview", auth.RequireAuth(func(w http.ResponseWriter, _ *http.Request) {
 		host, err := readHostInfo()
 		if err != nil {

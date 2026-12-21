@@ -8,7 +8,7 @@
     let
       systems = [ "x86_64-linux" ];
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      version = "0.18.0";
+      version = "0.19.0";
     in
     {
       packages = forAll (
@@ -31,7 +31,7 @@
             pname = "hub";
             inherit version;
             src = ./.;
-            vendorHash = "sha256-CSiHGPutwlt8fOAgboY402e6r8Uqk7NEqEHpUB0M2po=";
+            vendorHash = "sha256-XThTBAVyJXsAPbraZj9fcd3UBxIm21nk8odFAJkaCtw=";
             ldflags = [
               "-s"
               "-w"

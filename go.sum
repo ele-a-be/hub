@@ -1,5 +1,7 @@
 github.com/SherClockHolmes/webpush-go v1.4.1-0.20260422052225-76cc00f5ac2d h1:mzr8yHJPnjT9Dxbr+d5sVFsTN+TQOLo8yU1oBsFKnL8=
 github.com/SherClockHolmes/webpush-go v1.4.1-0.20260422052225-76cc00f5ac2d/go.mod h1:iRd/z8FtGiBZV7eL022G2rTCeLbwhhVUJALxtiH+t5I=
+github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
+github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
 github.com/fxamacker/cbor/v2 v2.9.4 h1:xwjVlxEMR3S605oUlgBjKLTTeGFciYPGYCtF/35LKGo=
 github.com/fxamacker/cbor/v2 v2.9.4/go.mod h1:vM4b+DJCtHn+zz7h3FFp/hDAI9WNWCsZj23V5ytsSxQ=
 github.com/go-viper/mapstructure/v2 v2.5.0 h1:vM5IJoUAy3d7zRSVtIwQgBj7BiWtMPfmPEgAXnvj1Ro=

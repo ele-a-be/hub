@@ -73,6 +73,8 @@ func (m *TaskManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 	mux.HandleFunc("POST /api/tasks", auth.RequireAuth(m.handleCreateTask))
 	mux.HandleFunc("GET /api/tasks/{id}", auth.RequireAuth(m.handleGetTask))
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", auth.RequireAuth(m.handleCancelTask))
+	mux.HandleFunc("POST /api/tasks/{id}/messages", auth.RequireAuth(m.handleSendMessage))
+	mux.HandleFunc("POST /api/tasks/{id}/retry", auth.RequireAuth(m.handleRetryTask))
 	mux.HandleFunc("POST /api/tasks/{id}/permissions/{requestID}", auth.RequireAuth(m.handlePermissionReply))
 	mux.HandleFunc("POST /api/tasks/{id}/form/reply", auth.RequireAuth(m.handleFormReply))
 	mux.HandleFunc("POST /api/tasks/{id}/form/cancel", auth.RequireAuth(m.handleFormCancel))
@@ -431,7 +433,7 @@ func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
 	}
 
 	storeStatus := status
-	implementationDone := status == "completed" && task.Agent != "plan" && task.Repo != "" && m.cfg.automationEnabled
+	implementationDone := status == "completed" && task.Agent != "plan" && task.Repo != "" && m.cfg.automationEnabled && !task.FollowUp
 	if implementationDone {
 		storeStatus = "running"
 	}
@@ -512,7 +514,7 @@ func (m *TaskManager) notify(task TaskRecord, title string) {
 		sent, failed, total := m.pushes.send(ctx, pushNotification{
 			Title: title,
 			Body:  body,
-			URL:   "/",
+			URL:   "/tasks/" + task.ID,
 			Tag:   "task-" + task.ID,
 		})
 		if total > 0 {
@@ -533,7 +535,7 @@ func (m *TaskManager) notifyQueued(task TaskRecord) {
 		sent, failed, total := m.pushes.send(ctx, pushNotification{
 			Title: title,
 			Body:  body,
-			URL:   "/",
+			URL:   "/tasks/" + task.ID,
 			Tag:   "task-queued-" + task.ID,
 		})
 		if total > 0 {
@@ -580,11 +582,19 @@ func (m *TaskManager) handleWorkers(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"workers": out})
 }
 
+func decorateTask(task TaskRecord) TaskRecord {
+	task.PanelURL = "/tasks/" + task.ID
+	return task
+}
+
 func (m *TaskManager) handleListTasks(w http.ResponseWriter, _ *http.Request) {
 	tasks := m.store.ListTasks()
 	sort.SliceStable(tasks, func(i, j int) bool { return tasks[i].CreatedAt.After(tasks[j].CreatedAt) })
 	if len(tasks) > 50 {
 		tasks = tasks[:50]
+	}
+	for i := range tasks {
+		tasks[i] = decorateTask(tasks[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 }
@@ -750,7 +760,7 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("tasks: queued %s %q repo=%s agent=%s", task.ID, task.Title, task.Repo, task.Agent)
-	writeJSON(w, http.StatusCreated, map[string]any{"task": task})
+	writeJSON(w, http.StatusCreated, map[string]any{"task": decorateTask(task)})
 }
 
 func (m *TaskManager) handleGetTask(w http.ResponseWriter, r *http.Request) {
@@ -759,7 +769,7 @@ func (m *TaskManager) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"task": task})
+	writeJSON(w, http.StatusOK, map[string]any{"task": decorateTask(task)})
 }
 
 func (m *TaskManager) handleCancelTask(w http.ResponseWriter, r *http.Request) {
@@ -781,7 +791,7 @@ func (m *TaskManager) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "unable to cancel task")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"task": updated})
+		writeJSON(w, http.StatusOK, map[string]any{"task": decorateTask(updated)})
 		return
 	}
 	if taskActive(task.Status) {
@@ -833,10 +843,143 @@ func (m *TaskManager) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "unable to cancel task")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"task": updated})
+		writeJSON(w, http.StatusOK, map[string]any{"task": decorateTask(updated)})
 		return
 	}
 	writeError(w, http.StatusConflict, "task is already finished")
+}
+
+func (m *TaskManager) handleSendMessage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	task, ok := m.store.GetTask(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid message payload")
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" {
+		writeError(w, http.StatusBadRequest, "message text is required")
+		return
+	}
+	if len(text) > 10000 {
+		writeError(w, http.StatusBadRequest, "message is too long")
+		return
+	}
+	if task.Status == "queued" {
+		writeError(w, http.StatusConflict, "task has not started yet")
+		return
+	}
+	if task.Status == "waiting" && (task.PendingForm != nil || len(task.Permissions) > 0) {
+		writeError(w, http.StatusConflict, "answer the pending form or permission before sending another message")
+		return
+	}
+	if task.SessionID == "" || task.WorkerID == "" {
+		writeError(w, http.StatusConflict, "task has no active session yet")
+		return
+	}
+	now := time.Now().UTC()
+	message := TaskMessage{Role: "user", Text: truncate(text, 4000), Time: now}
+	if task.Status == "running" {
+		updated, err := m.store.UpdateTask(id, func(t *TaskRecord) error {
+			t.Messages = append(t.Messages, message)
+			return nil
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "unable to update task")
+			return
+		}
+		if _, err := m.workers.request(r.Context(), task.WorkerID, http.MethodPost, "/api/session/"+task.SessionID+"/prompt", map[string]any{"text": text}); err != nil {
+			writeError(w, http.StatusBadGateway, "worker could not accept the message")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"task": decorateTask(updated)})
+		return
+	}
+	// Reopen the same OpenCode session for completed/failed/cancelled tasks.
+	updated, err := m.store.UpdateTask(id, func(t *TaskRecord) error {
+		t.Status = "running"
+		t.Stage = ""
+		t.Error = ""
+		t.Summary = ""
+		t.FollowUp = true
+		t.Permissions = nil
+		t.PendingForm = nil
+		t.FinishedAt = nil
+		t.StageStartedAt = &now
+		t.LastTokenAt = &now
+		t.Messages = append(t.Messages, message)
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to reopen task")
+		return
+	}
+	if _, err := m.workers.request(r.Context(), task.WorkerID, http.MethodPost, "/api/session/"+task.SessionID+"/prompt", map[string]any{"text": text}); err != nil {
+		_, _ = m.store.UpdateTask(id, func(t *TaskRecord) error {
+			t.Status = "failed"
+			t.Error = "send message: " + err.Error()
+			t.FinishedAt = &now
+			return nil
+		})
+		writeError(w, http.StatusBadGateway, "worker could not accept the message")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": decorateTask(updated)})
+}
+
+func (m *TaskManager) handleRetryTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	task, ok := m.store.GetTask(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	if task.Status != "failed" && task.Status != "cancelled" {
+		writeError(w, http.StatusConflict, "only failed or cancelled tasks can be retried")
+		return
+	}
+	updated, err := m.store.UpdateTask(id, func(t *TaskRecord) error {
+		t.Status = "queued"
+		t.Stage = ""
+		t.Error = ""
+		t.Summary = ""
+		t.SessionID = ""
+		t.ReviewSessionID = ""
+		t.KBSessionID = ""
+		t.PRNumber = 0
+		t.PRURL = ""
+		t.PreviewURL = ""
+		t.ProductionURL = ""
+		t.HeadSHA = ""
+		t.MergeSHA = ""
+		t.ReviewVerdict = ""
+		t.ReviewSummary = ""
+		t.AutomationAttempts = 0
+		t.KBStatus = ""
+		t.KBBaseSHA = ""
+		t.Messages = nil
+		t.Permissions = nil
+		t.PendingForm = nil
+		t.StartedAt = nil
+		t.StageStartedAt = nil
+		t.LastTokenAt = nil
+		t.FinishedAt = nil
+		t.WorkerID = ""
+		t.FollowUp = false
+		return nil
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "unable to retry task")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"task": decorateTask(updated)})
 }
 
 func (m *TaskManager) handlePermissionReply(w http.ResponseWriter, r *http.Request) {
