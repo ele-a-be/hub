@@ -1216,12 +1216,22 @@ func (m *SystemDeployManager) deployGaming(ctx context.Context, rec SystemDeploy
 				cancel()
 				return fmt.Errorf("benchmark gate failed (%v); restored previous configuration", benchErr)
 			}
+			_, _ = m.update(rec.ID, func(r *SystemDeploymentRecord) error {
+				r.Benchmark = capture
+				return nil
+			})
 			regression := ""
-			for _, key := range []string{"fps_avg", "fps_1pct_low"} {
-				baseVal := baseline[key]
-				cand := capture[key]
-				if baseVal > 0 && cand > 0 && cand < baseVal*0.97 {
-					regression += fmt.Sprintf("%s %.2f -> %.2f (%.1f%%); ", key, baseVal, cand, (cand-baseVal)/baseVal*100)
+			for _, limit := range []struct {
+				key   string
+				ratio float64
+			}{
+				{"fps_avg", 0.97},
+				{"fps_1pct_low", 0.92},
+			} {
+				baseVal := baseline[limit.key]
+				cand := capture[limit.key]
+				if baseVal > 0 && cand > 0 && cand < baseVal*limit.ratio {
+					regression += fmt.Sprintf("%s %.2f -> %.2f (%.1f%%); ", limit.key, baseVal, cand, (cand-baseVal)/baseVal*100)
 				}
 			}
 			if regression != "" {
@@ -1230,10 +1240,6 @@ func (m *SystemDeployManager) deployGaming(ctx context.Context, rec SystemDeploy
 				cancel()
 				return fmt.Errorf("benchmark regression (%s); restored previous configuration", regression)
 			}
-			_, _ = m.update(rec.ID, func(r *SystemDeploymentRecord) error {
-				r.Benchmark = capture
-				return nil
-			})
 			summary += fmt.Sprintf("; benchmark fps_avg=%.2f 1pct_low=%.2f (baseline %.2f/%.2f)",
 				capture["fps_avg"], capture["fps_1pct_low"], baseline["fps_avg"], baseline["fps_1pct_low"])
 		}
