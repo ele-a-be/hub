@@ -195,6 +195,16 @@ are single-use, expire after 10 minutes and require a fresh passkey step-up to
 mint. Sessions are revoked on logout; credentials and sessions are persisted
 in `/var/lib/hub/state.json` (mode 0600, owned by `hub`).
 
+## Maintenance loop
+
+The Hub runs automatic maintenance in `maintenance.go`:
+
+- Every 5 minutes it squash-merges open Dependabot pull requests in managed
+  repositories (including `app-template`) once all commit checks pass.
+- Every 6 hours it prunes clean merged `.worktrees` entries older than 2 days
+  and clean repository clones unused for 14 days on idle heavy workers.
+- Dirty or unpublished work is never touched.
+
 ## Development
 
 ```sh
