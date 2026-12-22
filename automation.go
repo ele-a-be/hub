@@ -102,7 +102,11 @@ func (m *TaskManager) onImplementationFinished(parent context.Context, task Task
 		m.failTask(task.ID, "automation: git token: "+err.Error())
 		return
 	}
-	commitMessage := "agent: " + truncate(task.Title, 100)
+	taskTitle := strings.TrimSpace(task.Title)
+	if taskTitle == "" {
+		taskTitle = "Hub task " + task.ID
+	}
+	commitMessage := "agent: " + truncate(taskTitle, 100)
 	script := fmt.Sprintf(`set -eu
 cd %s
 if [ -n "$(git status --porcelain)" ]; then
@@ -162,7 +166,7 @@ echo ELEABE_AHEAD="$(git rev-list --count origin/main..HEAD)"
 		if strings.TrimSpace(task.Summary) != "" {
 			body += "Summary:\n\n" + truncate(task.Summary, 3000)
 		}
-		pull, err = m.github.createPullRequest(ctx, token, task.Repo, task.Title, task.Branch, "main", body)
+		pull, err = m.github.createPullRequest(ctx, token, task.Repo, taskTitle, task.Branch, "main", body)
 		if err != nil {
 			m.failTask(task.ID, "automation: create PR: "+err.Error())
 			return

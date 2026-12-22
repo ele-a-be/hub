@@ -667,8 +667,9 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 		}
 		req.Prompt = "Implement the approved plan below. Original request:\n" + source.Prompt + "\n\nApproved plan:\n" + source.Summary
 		if req.Title == "" {
-			req.Title = "Build: " + source.Title
+			req.Title = "Build: " + strings.TrimSpace(source.Title)
 		}
+		title = req.Title
 		if agent == "build" && source.Repo != "" {
 			if repo, ok := findRepo(repos, source.Repo); ok {
 				selectedRepo = &repo
@@ -723,7 +724,10 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 			selectedRepo = repo
 		}
 	}
-	title = truncate(title, 120)
+	title = truncate(strings.TrimSpace(title), 120)
+	if title == "" {
+		title = "Hub task"
+	}
 	directory := workspaceRoot
 	repoFull := ""
 	branch := ""
