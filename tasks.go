@@ -309,7 +309,7 @@ type sessionMessageSnapshot struct {
 
 func (m *TaskManager) fetchSessionSnapshot(ctx context.Context, workerID, sessionID, agent string) (sessionMessageSnapshot, error) {
 	snapshot := sessionMessageSnapshot{}
-	rawMessages, err := m.workers.request(ctx, workerID, http.MethodGet, "/api/session/"+sessionID+"/message?limit=100", nil)
+	rawMessages, err := m.workers.request(ctx, workerID, http.MethodGet, "/api/session/"+sessionID+"/message?limit=30", nil)
 	if err != nil {
 		return snapshot, err
 	}
