@@ -677,7 +677,7 @@
       {#if !task.messages || task.messages.length === 0}
         <div class="mt-4 rounded-xl border border-dashed border-white/10 bg-black/10 px-4 py-5 text-center text-[11px] text-zinc-500">No messages yet. The task prompt will appear here once the session starts.</div>
       {:else}
-        <div class="mt-4 max-h-[28rem] space-y-2.5 overflow-y-auto pr-1">
+        <div class="mt-4 space-y-2.5 pr-1">
           {#each task.messages as message}
             <div class={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-5 ${message.role === 'user' ? 'ml-auto border border-sky-400/20 bg-sky-400/10 text-sky-50' : 'border border-white/8 bg-black/25 text-zinc-300'}`}>
               <div class="mb-1 flex items-center gap-2 text-[10px] text-zinc-500">
