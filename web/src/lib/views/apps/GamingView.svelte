@@ -723,8 +723,8 @@
       </div>
       <div class="surface-body">
         <div class="matrix-form-grid">
-          <div class="field">
-            <span class="label">{t('gaming.hostsLabel')}</span>
+          <fieldset class="field">
+            <legend class="label">{t('gaming.hostsLabel')}</legend>
             <div class="chip-list">
               {#each ['vibepollo', 'rubylight'] as host}
                 <label class="chip" style="cursor:pointer;">
@@ -733,9 +733,9 @@
                 </label>
               {/each}
             </div>
-          </div>
-          <div class="field">
-            <span class="label">{t('gaming.clientsLabel')}</span>
+          </fieldset>
+          <fieldset class="field">
+            <legend class="label">{t('gaming.clientsLabel')}</legend>
             <div class="chip-list">
               {#each ['moonlight', 'artemis', 'nightjar'] as client}
                 <label class="chip" style="cursor:pointer;">
@@ -744,7 +744,7 @@
                 </label>
               {/each}
             </div>
-          </div>
+          </fieldset>
           <div class="form-grid">
             <div class="field">
               <label class="label" for="matrix-reps">{t('gaming.matrixReps')}</label>

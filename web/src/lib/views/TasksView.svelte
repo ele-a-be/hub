@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Icon from '../Icon.svelte';
   import TaskRow from '../TaskRow.svelte';
+  import { roving } from '../a11y';
   import { settings, t } from '../settings.svelte';
   import type { TaskLike } from '../task-display';
 
@@ -136,12 +137,19 @@
 {/if}
 
 <div class="toolbar">
-  <div class="segmented" role="group" aria-label={t('tasks.filterLabel')}>
+  <div
+    class="segmented"
+    role="radiogroup"
+    aria-label={t('tasks.filterLabel')}
+    {@attach roving({ orientation: 'horizontal', activate: true })}
+  >
     {#each filters as item (item.key)}
       <button
         type="button"
+        role="radio"
         class={`seg-btn ${filter === item.key ? 'active' : ''}`}
-        aria-pressed={filter === item.key}
+        aria-checked={filter === item.key}
+        data-roving-item
         onclick={() => (filter = item.key)}
       >
         {item.label}
@@ -182,7 +190,7 @@
       {/if}
     </div>
   {:else}
-    <div class="row-list">
+    <div class="row-list" {@attach roving({ orientation: 'vertical' })}>
       {#each filteredTasks as task (task.id)}
         <TaskRow {task} />
       {/each}

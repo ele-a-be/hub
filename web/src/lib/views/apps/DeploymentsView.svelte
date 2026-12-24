@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Icon from '../../Icon.svelte';
+  import InlineConfirm from '../../InlineConfirm.svelte';
+  import { focusViewHeading } from '../../a11y';
   import { t, settings } from '../../settings.svelte';
   import { formatDateTime } from '../../format';
 
@@ -65,6 +67,13 @@
   let confirmRollbackKey = $state('');
   let lastUpdated = $state('');
 
+  async function ensureFocusAfterRefresh() {
+    await tick();
+    if (!document.activeElement || document.activeElement === document.body) {
+      focusViewHeading();
+    }
+  }
+
   async function getJSON<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
     const body = await response.json().catch(() => ({}));
@@ -98,6 +107,7 @@
       await getJSON(`/api/deployments/${id}`, { method: 'DELETE' });
       confirmDeleteId = '';
       await load();
+      await ensureFocusAfterRefresh();
     } catch (err) {
       error = err instanceof Error ? err.message : t('deploy.deleteFailed');
     } finally {
@@ -112,6 +122,7 @@
       await getJSON(`/api/deployments/${id}/rollback`, { method: 'POST' });
       confirmRollbackKey = '';
       await load();
+      await ensureFocusAfterRefresh();
     } catch (err) {
       error = err instanceof Error ? err.message : t('deploy.rollbackFailed');
     } finally {
@@ -126,6 +137,7 @@
       await getJSON(`/api/system/deployments/${id}/rollback`, { method: 'POST' });
       confirmRollbackKey = '';
       await load();
+      await ensureFocusAfterRefresh();
     } catch (err) {
       error = err instanceof Error ? err.message : t('deploy.rollbackSystemFailed');
     } finally {
@@ -283,34 +295,31 @@
                     <Icon name="external" size={13} />
                   </a>
                 {/if}
-                {#if confirmDeleteId === deployment.id}
-                  <button
-                    type="button"
-                    class="btn btn-danger btn-sm"
-                    disabled={busyDeleteId === deployment.id}
-                    onclick={() => remove(deployment.id)}
-                  >
-                    {busyDeleteId === deployment.id
-                      ? t('deploy.removing')
-                      : t('module.actionConfirm', { label: t('deploy.delete') })}
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmDeleteId = '')}>
-                    {t('common.cancel')}
-                  </button>
-                {:else}
-                  <button
-                    type="button"
-                    class="btn btn-ghost btn-sm"
-                    onclick={() => (confirmDeleteId = deployment.id)}
-                  >
-                    {t('deploy.delete')}
-                  </button>
-                {/if}
+                <InlineConfirm
+                  active={confirmDeleteId === deployment.id}
+                  triggerLabel={t('deploy.delete')}
+                  confirmLabel={t('module.actionConfirm', { label: t('deploy.delete') })}
+                  busy={busyDeleteId === deployment.id}
+                  busyLabel={t('deploy.removing')}
+                  triggerClass="btn btn-ghost btn-sm"
+                  confirmClass="btn btn-danger btn-sm"
+                  cancelClass="btn btn-ghost btn-sm"
+                  describedBy={confirmDeleteId === deployment.id ? `confirm-delete-note-${deployment.id}` : undefined}
+                  ontrigger={() => (confirmDeleteId = deployment.id)}
+                  oncancel={() => (confirmDeleteId = '')}
+                  onconfirm={() => remove(deployment.id)}
+                />
               </div>
             </div>
 
             {#if confirmDeleteId === deployment.id}
-              <p class="deploy-note">{t('deploy.confirmDeleteNote')}</p>
+              <p
+                class="deploy-note"
+                id={`confirm-delete-note-${deployment.id}`}
+                role="status"
+              >
+                {t('deploy.confirmDeleteNote')}
+              </p>
             {/if}
 
             <div class="deploy-meta">
@@ -326,29 +335,19 @@
 
             {#if deployment.status === 'running' && deployment.kind === 'production' && previousRevision(deployment)}
               <div class="deploy-actions" style="margin-top:8px;">
-                {#if confirmRollbackKey === `prod:${deployment.id}`}
-                  <button
-                    type="button"
-                    class="btn btn-warning btn-sm"
-                    disabled={busyRollbackId === deployment.id}
-                    onclick={() => rollback(deployment.id)}
-                  >
-                    {busyRollbackId === deployment.id
-                      ? t('deploy.rollingBack')
-                      : t('deploy.confirmRollback', { rev: revisionLabel(previousRevision(deployment)!) })}
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmRollbackKey = '')}>
-                    {t('common.cancel')}
-                  </button>
-                {:else}
-                  <button
-                    type="button"
-                    class="btn btn-warning btn-sm"
-                    onclick={() => (confirmRollbackKey = `prod:${deployment.id}`)}
-                  >
-                    {t('deploy.rollbackTo', { rev: revisionLabel(previousRevision(deployment)!) })}
-                  </button>
-                {/if}
+                <InlineConfirm
+                  active={confirmRollbackKey === `prod:${deployment.id}`}
+                  triggerLabel={t('deploy.rollbackTo', { rev: revisionLabel(previousRevision(deployment)!) })}
+                  confirmLabel={t('deploy.confirmRollback', { rev: revisionLabel(previousRevision(deployment)!) })}
+                  busy={busyRollbackId === deployment.id}
+                  busyLabel={t('deploy.rollingBack')}
+                  triggerClass="btn btn-warning btn-sm"
+                  confirmClass="btn btn-warning btn-sm"
+                  cancelClass="btn btn-ghost btn-sm"
+                  ontrigger={() => (confirmRollbackKey = `prod:${deployment.id}`)}
+                  oncancel={() => (confirmRollbackKey = '')}
+                  onconfirm={() => rollback(deployment.id)}
+                />
               </div>
             {/if}
 
@@ -405,28 +404,20 @@
 
             {#if (deployment.status === 'running' || deployment.status === 'failed') && systemPrevious(deployment)}
               <div class="deploy-actions" style="margin-top:8px;">
-                {#if confirmRollbackKey === `prod:${deployment.id}`}
-                  <button
-                    type="button"
-                    class="btn btn-warning btn-sm"
-                    disabled={busySystemId === deployment.id}
-                    onclick={() => rollbackSystem(deployment.id)}
-                  >
-                    {busySystemId === deployment.id
-                      ? t('deploy.rollingBack')
-                      : t('deploy.confirmRollback', { rev: systemPrevious(deployment)!.sha.slice(0, 7) })}
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmRollbackKey = '')}>
-                    {t('common.cancel')}
-                  </button>
-                {:else}
-                  <button
-                    type="button"
-                    class="btn btn-warning btn-sm"
-                    onclick={() => (confirmRollbackKey = `prod:${deployment.id}`)}
-                  >
-                    {t('deploy.rollbackTo', { rev: systemPrevious(deployment)!.sha.slice(0, 7) })}
-                  </button>
+                <InlineConfirm
+                  active={confirmRollbackKey === `prod:${deployment.id}`}
+                  triggerLabel={t('deploy.rollbackTo', { rev: systemPrevious(deployment)!.sha.slice(0, 7) })}
+                  confirmLabel={t('deploy.confirmRollback', { rev: systemPrevious(deployment)!.sha.slice(0, 7) })}
+                  busy={busySystemId === deployment.id}
+                  busyLabel={t('deploy.rollingBack')}
+                  triggerClass="btn btn-warning btn-sm"
+                  confirmClass="btn btn-warning btn-sm"
+                  cancelClass="btn btn-ghost btn-sm"
+                  ontrigger={() => (confirmRollbackKey = `prod:${deployment.id}`)}
+                  oncancel={() => (confirmRollbackKey = '')}
+                  onconfirm={() => rollbackSystem(deployment.id)}
+                />
+                {#if confirmRollbackKey !== `prod:${deployment.id}`}
                   <span class="faint" style="font-size:10.5px;">{t('deploy.revisions', { n: deployment.revisions?.length ?? 0 })}</span>
                 {/if}
               </div>

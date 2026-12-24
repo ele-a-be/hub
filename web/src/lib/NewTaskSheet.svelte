@@ -111,6 +111,7 @@
         class="input"
         bind:value={form.title}
         maxlength="120"
+        data-autofocus
         placeholder={t('tasks.titlePlaceholder')}
         autocomplete="off"
       />

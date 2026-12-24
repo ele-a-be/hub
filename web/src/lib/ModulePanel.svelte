@@ -2,6 +2,7 @@
   import { marked } from 'marked';
   import DOMPurify from 'dompurify';
   import Icon from './Icon.svelte';
+  import InlineConfirm from './InlineConfirm.svelte';
   import { t } from './settings.svelte';
   import { formatDateTime } from './format';
 
@@ -199,7 +200,6 @@
     actionError = '';
     actionNotice = '';
     actionBusy = action.id;
-    confirming = '';
     try {
       const response = await fetch(`/api/tasks/${taskId}/module/actions/${encodeURIComponent(action.id)}`, {
         method: 'POST',
@@ -209,6 +209,7 @@
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error((body as { error?: string }).error || `HTTP ${response.status}`);
       actionNotice = t('module.started', { label: action.label });
+      confirming = '';
       await onRefresh(false);
     } catch (err) {
       actionError = err instanceof Error ? err.message : t('module.failed');
@@ -463,28 +464,20 @@
                   </div>
                 {/if}
                 <div class="action-foot">
-                  {#if confirming === action.id}
-                    <button
-                      type="button"
-                      class="btn btn-danger btn-sm"
-                      disabled={actionBusy === action.id}
-                      onclick={() => executeAction(action)}
-                    >
-                      {actionBusy === action.id ? t('module.starting') : t('module.actionConfirm', { label: action.label })}
-                    </button>
-                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirming = '')}>
-                      {t('common.cancel')}
-                    </button>
-                  {:else}
-                    <button
-                      type="button"
-                      class={`btn btn-sm ${action.dangerous ? 'btn-warning' : 'btn-primary'}`}
-                      disabled={actionBusy === action.id}
-                      onclick={() => requestAction(action)}
-                    >
-                      {actionBusy === action.id ? t('module.starting') : action.label}
-                    </button>
-                  {/if}
+                  <InlineConfirm
+                    active={confirming === action.id}
+                    triggerLabel={actionBusy === action.id ? t('module.starting') : action.label}
+                    confirmLabel={t('module.actionConfirm', { label: action.label })}
+                    busy={actionBusy === action.id}
+                    busyLabel={t('module.starting')}
+                    disabled={actionBusy === action.id}
+                    triggerClass={`btn btn-sm ${action.dangerous ? 'btn-warning' : 'btn-primary'}`}
+                    confirmClass="btn btn-danger btn-sm"
+                    cancelClass="btn btn-ghost btn-sm"
+                    ontrigger={() => requestAction(action)}
+                    oncancel={() => (confirming = '')}
+                    onconfirm={() => executeAction(action)}
+                  />
                 </div>
               </div>
             {/each}

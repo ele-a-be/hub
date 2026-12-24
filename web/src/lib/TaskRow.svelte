@@ -14,7 +14,7 @@
   let { task }: Props = $props();
 </script>
 
-<a href={`/tasks/${task.id}`} class="row-item">
+<a href={`/tasks/${task.id}`} class="row-item" data-roving-item>
   <span class={`dot row-dot ${taskDotClass(task)}`}></span>
   <div class="row-main">
     <div class="row-title-line">

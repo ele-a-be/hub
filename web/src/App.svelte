@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import AuthScreen from './lib/AuthScreen.svelte';
   import Icon from './lib/Icon.svelte';
   import NewTaskSheet from './lib/NewTaskSheet.svelte';
@@ -11,6 +11,7 @@
   import AppsView from './lib/views/AppsView.svelte';
   import KnowledgeView from './lib/views/KnowledgeView.svelte';
   import { initRouter, navigate, router } from './lib/router.svelte';
+  import { focusViewHeading, roving } from './lib/a11y';
   import { settings, t } from './lib/settings.svelte';
 
   type Meter = { status?: string; percent?: number; resetsAt?: string };
@@ -83,6 +84,36 @@
     return t('status.allNominal');
   });
   let userInitial = $derived((auth?.user.display_name || auth?.user.name || '?').slice(0, 1).toUpperCase());
+
+  let routeKey = $derived(`${router.route.view}:${router.route.taskId}:${router.route.appsTab}`);
+  let previousAuthed = false;
+  let sawSignInScreen = false;
+  let lastRouteKey = '';
+
+  $effect(() => {
+    const status = auth;
+    const authed = Boolean(status?.authenticated);
+    const key = routeKey;
+    if (status && !authed && !authLoading) sawSignInScreen = true;
+    if (!authed) {
+      previousAuthed = false;
+      return;
+    }
+    if (!previousAuthed) {
+      previousAuthed = true;
+      lastRouteKey = key;
+      if (sawSignInScreen) {
+        sawSignInScreen = false;
+        void tick().then(() => focusViewHeading());
+      }
+      return;
+    }
+    if (key === lastRouteKey) return;
+    lastRouteKey = key;
+    void tick().then(() => {
+      if (routeKey === key) focusViewHeading();
+    });
+  });
 
   async function getJSON<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -271,7 +302,7 @@
 {:else if auth}
   <a class="skip-link" href="#main-content">{t('a11y.skip')}</a>
   <div class="app-shell">
-    <aside class="sidebar" aria-label={t('a11y.primaryNav')}>
+    <aside class="sidebar" aria-label={t('a11y.sidebar')}>
       <a class="sidebar-brand" href="/" aria-label="ele-a-be Hub">
         <span class="brand-mark" aria-hidden="true">ea</span>
         <span class="brand-copy">
@@ -280,12 +311,17 @@
         </span>
       </a>
 
-      <nav class="side-nav" aria-label={t('a11y.primaryNav')}>
+      <nav
+        class="side-nav"
+        aria-label={t('a11y.primaryNav')}
+        {@attach roving({ orientation: 'vertical' })}
+      >
         {#each navItems as item (item.view)}
           <a
             href={item.href}
             class={`nav-item ${router.route.view === item.view ? 'active' : ''}`}
             aria-current={router.route.view === item.view ? 'page' : undefined}
+            data-roving-item
           >
             <Icon name={item.icon} size={17} />
             <span>{t(item.key)}</span>
@@ -341,6 +377,7 @@
               type="button"
               class="search-trigger"
               aria-label={t('shell.searchAria')}
+              aria-keyshortcuts="Meta+K Control+K"
               onclick={() => (paletteOpen = true)}
             >
               <Icon name="search" size={14} />
@@ -363,6 +400,7 @@
               type="button"
               class="btn-icon"
               aria-label={t('shell.searchAria')}
+              aria-keyshortcuts="Meta+K Control+K"
               onclick={() => (paletteOpen = true)}
             >
               <Icon name="search" size={18} />
@@ -388,7 +426,7 @@
         </div>
       </header>
 
-      <main id="main-content" class="content" tabindex="-1">
+      <main id="main-content" class="content" tabindex="-1" aria-label={routeLabel}>
         {#key `${router.route.view}:${router.route.taskId}:${router.route.appsTab}`}
           <div class="view-enter">
             {#if router.route.view === 'overview'}
@@ -408,12 +446,17 @@
     </div>
   </div>
 
-  <nav class="bottom-nav" aria-label={t('a11y.primaryNav')}>
+  <nav
+    class="bottom-nav"
+    aria-label={t('a11y.primaryNav')}
+    {@attach roving({ orientation: 'horizontal' })}
+  >
     {#each navItems as item (item.view)}
       <a
         href={item.href}
         class={`bottom-nav-item ${router.route.view === item.view ? 'active' : ''}`}
         aria-current={router.route.view === item.view ? 'page' : undefined}
+        data-roving-item
       >
         <Icon name={item.icon} size={19} />
         <span>{t(item.key)}</span>

@@ -145,6 +145,28 @@ ol {
   outline-offset: 2px;
 }
 
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.25);
+}
+
+#main-content[tabindex="-1"]:focus,
+h1[tabindex="-1"]:focus,
+.kb-article-title[tabindex="-1"]:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+legend {
+  padding: 0;
+}
+
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -539,8 +561,10 @@ ol {
   transition: background 0.12s var(--ease), border-color 0.12s var(--ease), color 0.12s var(--ease), opacity 0.12s;
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .btn-sm {
@@ -1548,6 +1572,13 @@ details > summary::-webkit-details-marker {
   box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
 }
 
+.input:focus-visible,
+.textarea:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 1px;
+}
+
 .input:disabled,
 .textarea:disabled,
 .select:disabled {
@@ -1620,6 +1651,13 @@ input[type="radio"] {
 .choice-card:hover {
   border-color: var(--border-strong);
   background: var(--surface-2);
+}
+
+.choice-card:has(input:focus-visible),
+.chip:has(input:focus-visible),
+.custom-color:has(input:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
 }
 
 .choice-card:has(input:checked) {
@@ -2183,7 +2221,8 @@ dialog.sheet::backdrop {
   font-weight: 550;
 }
 
-.answer-field-head p {
+.answer-field-head p,
+.answer-field-desc {
   margin-top: 2px;
   color: var(--text-3);
   font-size: 11.5px;
@@ -3115,6 +3154,10 @@ dialog.palette-dialog::backdrop {
   color: var(--text-3);
 }
 
+.palette-search:focus-within {
+  box-shadow: inset 0 -2px 0 var(--accent-text);
+}
+
 .palette-search input {
   flex: 1;
   min-width: 0;
@@ -3841,6 +3884,25 @@ dialog.palette-dialog::backdrop {
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
   scroll-behavior: auto !important;
+}
+
+.surface .row-item:focus-visible,
+.surface .result-row:focus-visible,
+.surface .job-summary:focus-visible,
+.surface .explore-link:focus-visible,
+.tab:focus-visible,
+.palette-item:focus-visible,
+.task-switcher-item:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  :focus-visible,
+  .choice-card:has(input:focus-visible),
+  .chip:has(input:focus-visible),
+  .custom-color:has(input:focus-visible) {
+    outline: 2px solid Highlight;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

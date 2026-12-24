@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import Icon from './Icon.svelte';
+  import { trapTab } from './a11y';
   import { navigate, router } from './router.svelte';
   import { t } from './settings.svelte';
 
@@ -29,6 +31,12 @@
   let tasksLoading = $state(false);
   let activeIndex = $state(0);
   let loadedTasks = false;
+  let opener: HTMLElement | null = null;
+  let lastOpen = false;
+
+  const uid = $props.id();
+  const listId = `${uid}-list`;
+  const helpId = `${uid}-help`;
 
   const pages: PaletteItem[] = [
     { id: 'page-overview', group: 'pages', label: 'nav.overview', icon: 'overview', run: () => navigate('/') },
@@ -88,13 +96,27 @@
 
   let flat = $derived(grouped.flatMap((group) => group.items));
 
+  function restoreOpener() {
+    const target = opener;
+    opener = null;
+    if (!target?.isConnected) return;
+    queueMicrotask(() => {
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || dialog?.contains(focused)) {
+        target.focus({ preventScroll: false });
+      }
+    });
+  }
+
   $effect(() => {
     if (!dialog) return;
-    if (open && !dialog.open) {
+    if (open && !lastOpen) {
+      lastOpen = true;
       query = '';
       activeIndex = 0;
-      dialog.showModal();
-      window.setTimeout(() => input?.focus(), 0);
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (!dialog.open) dialog.showModal();
+      void tick().then(() => input?.focus());
       if (!loadedTasks) {
         loadedTasks = true;
         tasksLoading = true;
@@ -110,13 +132,22 @@
             tasksLoading = false;
           });
       }
-    } else if (!open && dialog.open) {
-      dialog.close();
+    } else if (!open && lastOpen) {
+      lastOpen = false;
+      if (dialog.open) dialog.close();
+      restoreOpener();
     }
   });
 
   $effect(() => {
     if (activeIndex >= flat.length) activeIndex = 0;
+    if (activeIndex < 0) activeIndex = 0;
+  });
+
+  $effect(() => {
+    const item = flat[activeIndex];
+    if (!open || !item) return;
+    document.getElementById(`${uid}-${item.id}`)?.scrollIntoView({ block: 'nearest' });
   });
 
   function runItem(item: PaletteItem) {
@@ -125,6 +156,8 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
     if (!flat.length) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -132,6 +165,12 @@
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       activeIndex = (activeIndex - 1 + flat.length) % flat.length;
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      activeIndex = 0;
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      activeIndex = flat.length - 1;
     } else if (event.key === 'Enter') {
       event.preventDefault();
       const item = flat[activeIndex];
@@ -148,11 +187,15 @@
   bind:this={dialog}
   class="palette-dialog palette"
   aria-label={t('palette.title')}
+  onkeydown={(event) => {
+    if (dialog && event.key === 'Tab' && !event.defaultPrevented) trapTab(event, dialog);
+  }}
   oncancel={(event) => {
     event.preventDefault();
     onclose();
   }}
   onclose={() => {
+    lastOpen = false;
     if (open) onclose();
   }}
   onclick={onBackdrop}
@@ -164,45 +207,53 @@
       bind:value={query}
       type="text"
       role="combobox"
-      aria-expanded="true"
-      aria-controls="palette-list"
+      aria-expanded={open}
+      aria-haspopup="listbox"
+      aria-controls={listId}
       aria-autocomplete="list"
-      aria-activedescendant={flat[activeIndex] ? `palette-${flat[activeIndex].id}` : undefined}
+      aria-activedescendant={flat[activeIndex] ? `${uid}-${flat[activeIndex].id}` : undefined}
+      aria-describedby={helpId}
       placeholder={t('palette.placeholder')}
+      aria-label={t('palette.placeholder')}
       autocomplete="off"
       spellcheck="false"
       oninput={() => (activeIndex = 0)}
       onkeydown={onKeydown}
     />
-    <span class="kbd">Esc</span>
+    <span class="kbd" aria-hidden="true">Esc</span>
   </div>
+  <p id={helpId} class="sr-only">{t('a11y.paletteHelp')}</p>
 
-  <div id="palette-list" class="palette-list" role="listbox" aria-label={t('palette.title')}>
+  <div id={listId} class="palette-list" role="listbox" aria-label={t('palette.title')}>
     {#if flat.length === 0}
-      <p class="palette-empty">
+      <p class="palette-empty" role="status">
         {tasksLoading ? t('palette.loading') : t('palette.empty')}
       </p>
     {:else}
       {#each grouped as group (group.key)}
-        <p class="palette-group-label">{group.label}</p>
-        {#each group.items as item (item.id)}
-          <button
-            id={`palette-${item.id}`}
-            type="button"
-            role="option"
-            aria-selected={flat.indexOf(item) === activeIndex}
-            class={`palette-item ${flat.indexOf(item) === activeIndex ? 'active' : ''}`}
-            onmouseenter={() => (activeIndex = flat.indexOf(item))}
-            onclick={() => runItem(item)}
-          >
-            <span class="palette-icon"><Icon name={item.icon} size={16} /></span>
-            <span class="palette-item-main">
-              <strong>{item.label}</strong>
-              {#if item.sub}<small>{item.sub}</small>{/if}
-            </span>
-            {#if flat.indexOf(item) === activeIndex}<span class="kbd">↵</span>{/if}
-          </button>
-        {/each}
+        <div role="group" aria-labelledby={`${uid}-group-${group.key}`}>
+          <p id={`${uid}-group-${group.key}`} class="palette-group-label">{group.label}</p>
+          {#each group.items as item (item.id)}
+            <button
+              id={`${uid}-${item.id}`}
+              type="button"
+              role="option"
+              tabindex="-1"
+              aria-selected={flat.indexOf(item) === activeIndex}
+              class={`palette-item ${flat.indexOf(item) === activeIndex ? 'active' : ''}`}
+              onmousedown={(event) => event.preventDefault()}
+              onmouseenter={() => (activeIndex = flat.indexOf(item))}
+              onclick={() => runItem(item)}
+            >
+              <span class="palette-icon"><Icon name={item.icon} size={16} /></span>
+              <span class="palette-item-main">
+                <strong>{item.label}</strong>
+                {#if item.sub}<small>{item.sub}</small>{/if}
+              </span>
+              {#if flat.indexOf(item) === activeIndex}<span class="kbd" aria-hidden="true">↵</span>{/if}
+            </button>
+          {/each}
+        </div>
       {/each}
     {/if}
   </div>

@@ -4,6 +4,7 @@
   import GitHubView from './apps/GitHubView.svelte';
   import GamingView from './apps/GamingView.svelte';
   import Icon from '../Icon.svelte';
+  import { roving } from '../a11y';
   import { t } from '../settings.svelte';
   import type { AppsTab } from '../router.svelte';
 
@@ -24,9 +25,9 @@
   </div>
 </div>
 
-<nav class="tabs" aria-label={t('apps.title')}>
+<nav class="tabs" aria-label={t('apps.title')} {@attach roving({ orientation: 'horizontal' })}>
   {#each tabs as item (item.id)}
-    <a href={item.href} class={`tab ${tab === item.id ? 'active' : ''}`} aria-current={tab === item.id ? 'page' : undefined}>
+    <a href={item.href} class={`tab ${tab === item.id ? 'active' : ''}`} aria-current={tab === item.id ? 'page' : undefined} data-roving-item>
       <Icon name={item.icon} size={15} />
       {t(item.label)}
     </a>

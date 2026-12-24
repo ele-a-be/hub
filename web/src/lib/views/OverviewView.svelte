@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Icon from '../Icon.svelte';
   import TaskRow from '../TaskRow.svelte';
+  import { roving } from '../a11y';
   import { t } from '../settings.svelte';
   import { formatGB, formatReset, formatUptime } from '../format';
   import type { TaskLike } from '../task-display';
@@ -273,7 +274,7 @@
         <p>{t('overview.noTasksHint')}</p>
       </div>
     {:else}
-      <div class="row-list">
+      <div class="row-list" {@attach roving({ orientation: 'vertical' })}>
         {#each tasks.slice(0, 5) as task (task.id)}
           <TaskRow {task} />
         {/each}

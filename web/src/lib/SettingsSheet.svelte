@@ -1,6 +1,7 @@
 <script lang="ts">
   import Sheet from './Sheet.svelte';
   import Icon from './Icon.svelte';
+  import { roving } from './a11y';
   import { b64urlToBytes, prepareRequestOptions, serializeAssertion } from './webauthn';
   import { formatTime } from './format';
   import {
@@ -263,19 +264,28 @@
         <div class="settings-row-copy">
           <strong>{t('lab.density')}</strong>
         </div>
-        <div class="segmented" role="group" aria-label={t('lab.density')}>
+        <div
+          class="segmented"
+          role="radiogroup"
+          aria-label={t('lab.density')}
+          {@attach roving({ orientation: 'horizontal', activate: true })}
+        >
           <button
             type="button"
+            role="radio"
             class={`seg-btn ${settings.density === 'compact' ? 'active' : ''}`}
-            aria-pressed={settings.density === 'compact'}
+            aria-checked={settings.density === 'compact'}
+            data-roving-item
             onclick={() => updateSettings({ density: 'compact' })}
           >
             {t('lab.density.compact')}
           </button>
           <button
             type="button"
+            role="radio"
             class={`seg-btn ${settings.density === 'comfortable' ? 'active' : ''}`}
-            aria-pressed={settings.density === 'comfortable'}
+            aria-checked={settings.density === 'comfortable'}
+            data-roving-item
             onclick={() => updateSettings({ density: 'comfortable' })}
           >
             {t('lab.density.comfortable')}
@@ -287,19 +297,28 @@
         <div class="settings-row-copy">
           <strong>{t('lab.motion')}</strong>
         </div>
-        <div class="segmented" role="group" aria-label={t('lab.motion')}>
+        <div
+          class="segmented"
+          role="radiogroup"
+          aria-label={t('lab.motion')}
+          {@attach roving({ orientation: 'horizontal', activate: true })}
+        >
           <button
             type="button"
+            role="radio"
             class={`seg-btn ${settings.motion ? 'active' : ''}`}
-            aria-pressed={settings.motion}
+            aria-checked={settings.motion}
+            data-roving-item
             onclick={() => updateSettings({ motion: true })}
           >
             {t('lab.motion.on')}
           </button>
           <button
             type="button"
+            role="radio"
             class={`seg-btn ${!settings.motion ? 'active' : ''}`}
-            aria-pressed={!settings.motion}
+            aria-checked={!settings.motion}
+            data-roving-item
             onclick={() => updateSettings({ motion: false })}
           >
             {t('lab.motion.off')}
@@ -312,7 +331,12 @@
           <strong>{t('settings.accent')}</strong>
           <span>{t('settings.accentHint')}</span>
         </div>
-        <div class="accent-swatches" role="group" aria-label={t('settings.accent')}>
+        <div
+          class="accent-swatches"
+          role="group"
+          aria-label={t('settings.accent')}
+          {@attach roving({ orientation: 'horizontal' })}
+        >
           {#each ACCENT_PRESETS as preset}
             <button
               type="button"
@@ -320,6 +344,7 @@
               style={`--swatch:${preset.hex}`}
               aria-label={`${t(`accent.${preset.id}`)} ${preset.hex}`}
               aria-pressed={settings.accent === preset.hex}
+              data-roving-item
               title={t(`accent.${preset.id}`)}
               onclick={() => choosePreset(preset.hex)}
             ></button>

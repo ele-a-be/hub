@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { marked } from 'marked';
   import DOMPurify from 'dompurify';
   import Icon from '../Icon.svelte';
+  import { roving } from '../a11y';
   import { t } from '../settings.svelte';
   import { replaceUrl } from '../router.svelte';
 
@@ -71,6 +72,10 @@
     }
   }
 
+  function isNarrowLayout() {
+    return window.matchMedia('(max-width: 980px)').matches;
+  }
+
   async function openConcept(id: string) {
     selectedId = id;
     selectedLoading = true;
@@ -84,12 +89,27 @@
     } finally {
       selectedLoading = false;
     }
+    if (!isNarrowLayout()) return;
+    await tick();
+    const heading = document.querySelector<HTMLElement>('.kb-article-title');
+    if (heading) {
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: false });
+      return;
+    }
+    document.querySelector<HTMLElement>('.kb-detail-pane .btn')?.focus();
   }
 
-  function closeConcept() {
+  async function closeConcept() {
+    const previousId = selectedId;
     selected = null;
     selectedId = '';
     syncUrl();
+    if (!isNarrowLayout()) return;
+    await tick();
+    const results = Array.from(document.querySelectorAll<HTMLElement>('[data-result-id]'));
+    const target = results.find((item) => item.dataset.resultId === previousId);
+    (target ?? document.getElementById('kb-search'))?.focus();
   }
 
   function selectType(type: string) {
@@ -211,12 +231,18 @@
     </form>
 
     {#if types.length > 0}
-      <div class="kb-filters" role="group" aria-label={t('kb.filterLabel')}>
+      <div
+        class="kb-filters"
+        role="group"
+        aria-label={t('kb.filterLabel')}
+        {@attach roving({ orientation: 'horizontal' })}
+      >
         {#each types as item (item.type)}
           <button
             type="button"
             class={`filter-chip ${selectedType === item.type ? 'active' : ''}`}
             aria-pressed={selectedType === item.type}
+            data-roving-item
             onclick={() => selectType(item.type)}
           >
             {item.type}
@@ -244,12 +270,14 @@
           <p>{t('kb.emptyHint')}</p>
         </div>
       {:else}
-        <div class="row-list">
+        <div class="row-list" {@attach roving({ orientation: 'vertical' })}>
           {#each results as result (result.id)}
             <button
               type="button"
               class={`result-row ${selectedId === result.id ? 'active' : ''}`}
               aria-pressed={selectedId === result.id}
+              data-roving-item
+              data-result-id={result.id}
               onclick={() => openConcept(result.id)}
             >
               <div class="result-meta">

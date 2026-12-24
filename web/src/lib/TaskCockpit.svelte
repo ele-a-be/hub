@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import ModulePanel from './ModulePanel.svelte';
   import Icon from './Icon.svelte';
+  import InlineConfirm from './InlineConfirm.svelte';
+  import { focusViewHeading } from './a11y';
   import TaskSwitcher from './TaskSwitcher.svelte';
   import { navigate } from './router.svelte';
   import { t } from './settings.svelte';
@@ -92,6 +94,8 @@
   let confirmCancel = $state(false);
   let answers = $state<Record<string, any>>({});
   let formId = $state('');
+  let formError = $state('');
+  let formErrorEl = $state<HTMLDivElement | null>(null);
   let wsConnected = $state(false);
   let wsRetry: ReturnType<typeof setTimeout> | null = null;
   let moduleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,10 +113,12 @@
     const pending = nextTask.pending_form;
     if (!pending) {
       formId = '';
+      formError = '';
       return;
     }
     if (formId === pending.id) return;
     formId = pending.id;
+    formError = '';
     const next: Record<string, any> = {};
     for (const field of pending.fields || []) {
       if (field.type === 'multiselect') next[field.key] = Array.isArray(field.default) ? [...field.default] : [];
@@ -237,6 +243,10 @@
       const data = await getJSON<{ task: Task }>(`/api/tasks/${taskId}/cancel`, { method: 'POST' });
       task = data.task;
       confirmCancel = false;
+      await tick();
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusViewHeading();
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : t('task.cancelFailed');
     } finally {
@@ -272,6 +282,14 @@
     } catch (err) {
       error = err instanceof Error ? err.message : t('task.permissionFailed');
     }
+  }
+
+  function fieldDomId(key: string) {
+    return `${task?.id ?? 'task'}-${key}`;
+  }
+
+  function fieldDescId(key: string) {
+    return `${fieldDomId(key)}-desc`;
   }
 
   function setAnswer(key: string, value: any) {
@@ -342,10 +360,12 @@
   }
 
   async function submitForm() {
-    error = '';
+    formError = '';
     const built = buildAnswer();
     if (built.error || !built.answer) {
-      error = built.error || t('task.formIncomplete');
+      formError = built.error || t('task.formIncomplete');
+      await tick();
+      formErrorEl?.focus();
       return;
     }
     answering = true;
@@ -357,9 +377,12 @@
       });
       answers = {};
       formId = '';
+      formError = '';
       await loadTask();
     } catch (err) {
-      error = err instanceof Error ? err.message : t('task.answersFailed');
+      formError = err instanceof Error ? err.message : t('task.answersFailed');
+      await tick();
+      formErrorEl?.focus();
     } finally {
       answering = false;
     }
@@ -535,28 +558,22 @@
           {t('task.copyUrl')}
         </button>
         {#if task.status === 'queued' || task.status === 'running' || task.status === 'waiting'}
-          {#if confirmCancel}
-            <span class="task-confirm-label">{t('task.confirmCancel')}</span>
-            <button
-              type="button"
-              class="btn btn-danger btn-sm"
-              disabled={busyAction === 'cancel'}
-              onclick={cancelTask}
-            >
-              {busyAction === 'cancel' ? t('task.cancelling') : t('task.confirmCancelAction')}
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirmCancel = false)}>
-              {t('task.keep')}
-            </button>
-          {:else}
-            <button
-              type="button"
-              class="btn btn-danger-ghost btn-sm"
-              onclick={() => (confirmCancel = true)}
-            >
-              {t('task.cancel')}
-            </button>
-          {/if}
+          <InlineConfirm
+            active={confirmCancel}
+            triggerLabel={t('task.cancel')}
+            confirmLabel={t('task.confirmCancelAction')}
+            cancelLabel={t('task.keep')}
+            triggerClass="btn btn-danger-ghost btn-sm"
+            confirmClass="btn btn-danger btn-sm"
+            cancelClass="btn btn-ghost btn-sm"
+            busy={busyAction === 'cancel'}
+            busyLabel={t('task.cancelling')}
+            note={t('task.confirmCancel')}
+            noteClass="task-confirm-label"
+            ontrigger={() => (confirmCancel = true)}
+            oncancel={() => (confirmCancel = false)}
+            onconfirm={cancelTask}
+          />
         {/if}
         {#if task.status === 'failed' || task.status === 'cancelled'}
           <button
@@ -590,20 +607,39 @@
           <span class="badge badge-accent">{t('status.planQuestions')}</span>
         </div>
         <div class="surface-body answer-stack">
+          {#if formError}
+            <div
+              class="inline-alert error"
+              role="alert"
+              tabindex="-1"
+              bind:this={formErrorEl}
+            >
+              <Icon name="alert" size={15} />
+              <span>{formError}</span>
+            </div>
+          {/if}
           {#each task.pending_form.fields || [] as field (field.key)}
             {#if !field.hidden && field.type !== 'external'}
-              <div class="answer-field">
-                <div class="answer-field-head">
-                  <strong>{field.title || field.key}{#if field.required}<span class="required-mark">*</span>{/if}</strong>
-                  {#if field.description}<p>{field.description}</p>{/if}
-                </div>
-                {#if field.type === 'multiselect'}
+              {#if field.type === 'multiselect'}
+                <fieldset
+                  class="answer-field"
+                  aria-describedby={field.description ? fieldDescId(field.key) : undefined}
+                >
+                  <legend class="answer-field-head">
+                    <strong>
+                      {field.title || field.key}{#if field.required}<span class="required-mark" aria-hidden="true">*</span><span class="sr-only"> {t('task.required')}</span>{/if}
+                    </strong>
+                  </legend>
+                  {#if field.description}
+                    <p id={fieldDescId(field.key)} class="answer-field-desc">{field.description}</p>
+                  {/if}
                   <div class="choice-list">
                     {#each field.options || [] as option (option.value)}
                       <label class="choice-card">
                         <input
                           type="checkbox"
                           checked={(answers[field.key] || []).includes(option.value)}
+                          aria-required={field.required ? 'true' : undefined}
                           onchange={(event) => toggleMulti(field.key, option.value, (event.currentTarget as HTMLInputElement).checked)}
                         />
                         <span>
@@ -623,24 +659,60 @@
                       />
                     {/if}
                   </div>
-                {:else if field.type === 'boolean'}
+                </fieldset>
+              {:else if field.type === 'boolean'}
+                <fieldset class="answer-field">
+                  <legend class="answer-field-head">
+                    <strong>
+                      {field.title || field.key}{#if field.required}<span class="required-mark" aria-hidden="true">*</span><span class="sr-only"> {t('task.required')}</span>{/if}
+                    </strong>
+                  </legend>
+                  {#if field.description}
+                    <p class="answer-field-desc">{field.description}</p>
+                  {/if}
                   <label class="choice-card">
                     <input
                       type="checkbox"
                       checked={answers[field.key] === true}
+                      aria-required={field.required ? 'true' : undefined}
                       onchange={(event) => setAnswer(field.key, (event.currentTarget as HTMLInputElement).checked)}
                     />
                     <span><strong>{t('task.yes')}</strong></span>
                   </label>
-                {:else if field.type === 'number' || field.type === 'integer'}
+                </fieldset>
+              {:else if field.type === 'number' || field.type === 'integer'}
+                <div class="answer-field">
+                  <label class="answer-field-head" for={fieldDomId(field.key)}>
+                    <strong>
+                      {field.title || field.key}{#if field.required}<span class="required-mark" aria-hidden="true">*</span><span class="sr-only"> {t('task.required')}</span>{/if}
+                    </strong>
+                  </label>
+                  {#if field.description}
+                    <p id={fieldDescId(field.key)} class="answer-field-desc">{field.description}</p>
+                  {/if}
                   <input
+                    id={fieldDomId(field.key)}
                     type="number"
                     class="input"
                     value={answers[field.key] ?? ''}
+                    aria-required={field.required ? 'true' : undefined}
+                    aria-describedby={field.description ? fieldDescId(field.key) : undefined}
                     oninput={(event) => setAnswer(field.key, (event.currentTarget as HTMLInputElement).value)}
-                    aria-label={field.title || field.key}
                   />
-                {:else if field.options && field.options.length > 0}
+                </div>
+              {:else if field.options && field.options.length > 0}
+                <fieldset
+                  class="answer-field"
+                  aria-describedby={field.description ? fieldDescId(field.key) : undefined}
+                >
+                  <legend class="answer-field-head">
+                    <strong>
+                      {field.title || field.key}{#if field.required}<span class="required-mark" aria-hidden="true">*</span><span class="sr-only"> {t('task.required')}</span>{/if}
+                    </strong>
+                  </legend>
+                  {#if field.description}
+                    <p id={fieldDescId(field.key)} class="answer-field-desc">{field.description}</p>
+                  {/if}
                   <div class="choice-list">
                     {#each field.options as option (option.value)}
                       <label class="choice-card">
@@ -648,6 +720,7 @@
                           type="radio"
                           name={`${task.id}-${field.key}`}
                           checked={answers[field.key] === option.value}
+                          required={field.required}
                           onchange={() => setAnswer(field.key, option.value)}
                         />
                         <span>
@@ -660,12 +733,13 @@
                       <div class="choice-card">
                         <input
                           type="radio"
-                          id={`${task.id}-${field.key}-other`}
+                          id={`${fieldDomId(field.key)}-other`}
                           name={`${task.id}-${field.key}`}
                           checked={answers[field.key] === '__other__'}
+                          required={field.required}
                           onchange={() => setAnswer(field.key, '__other__')}
                         />
-                        <label class="custom-radio-label" for={`${task.id}-${field.key}-other`}>{t('task.other')}</label>
+                        <label class="custom-radio-label" for={`${fieldDomId(field.key)}-other`}>{t('task.other')}</label>
                         <input
                           type="text"
                           class="input"
@@ -677,17 +751,29 @@
                       </div>
                     {/if}
                   </div>
-                {:else}
+                </fieldset>
+              {:else}
+                <div class="answer-field">
+                  <label class="answer-field-head" for={fieldDomId(field.key)}>
+                    <strong>
+                      {field.title || field.key}{#if field.required}<span class="required-mark" aria-hidden="true">*</span><span class="sr-only"> {t('task.required')}</span>{/if}
+                    </strong>
+                  </label>
+                  {#if field.description}
+                    <p id={fieldDescId(field.key)} class="answer-field-desc">{field.description}</p>
+                  {/if}
                   <input
+                    id={fieldDomId(field.key)}
                     type="text"
                     class="input"
                     value={answers[field.key] ?? ''}
+                    aria-required={field.required ? 'true' : undefined}
+                    aria-describedby={field.description ? fieldDescId(field.key) : undefined}
                     oninput={(event) => setAnswer(field.key, (event.currentTarget as HTMLInputElement).value)}
                     placeholder={field.placeholder || t('task.answerPlaceholder')}
-                    aria-label={field.title || field.key}
                   />
-                {/if}
-              </div>
+                </div>
+              {/if}
             {/if}
           {/each}
         </div>
@@ -767,7 +853,9 @@
               void sendMessage();
             }}
           >
-            <label class="sr-only" for="task-message">{composerHint}</label>
+            <label class="sr-only" for="task-message">
+              {composerHint}{canMessage ? ` · ${t('task.composerShortcut')}` : ''}
+            </label>
             <textarea
               id="task-message"
               class="textarea"
@@ -775,6 +863,19 @@
               rows="3"
               disabled={!canMessage || sending}
               placeholder={composerHint}
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+              onkeydown={(event) => {
+                if (
+                  (event.metaKey || event.ctrlKey) &&
+                  event.key === 'Enter' &&
+                  canMessage &&
+                  !sending &&
+                  messageText.trim()
+                ) {
+                  event.preventDefault();
+                  void sendMessage();
+                }
+              }}
             ></textarea>
             <div class="composer-foot">
               <p class="composer-hint">{composerHint}</p>

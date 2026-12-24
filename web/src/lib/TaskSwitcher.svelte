@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import Icon from './Icon.svelte';
   import Sheet from './Sheet.svelte';
+  import { hasOpenModal, roving, trapTab, type RovingEdge } from './a11y';
   import { formatDateTime } from './format';
   import { t } from './settings.svelte';
   import {
@@ -21,6 +22,7 @@
   let pickerOpen = $state(false);
   let drawerOpen = $state(false);
   let switcherEl = $state<HTMLDivElement | null>(null);
+  let popoverEl = $state<HTMLDivElement | null>(null);
   let desktopTrigger = $state<HTMLButtonElement | null>(null);
   let alive = false;
 
@@ -73,12 +75,43 @@
     if (pickerOpen) document.getElementById('task-switcher-search-popover')?.focus();
   }
 
-  async function openDrawer() {
+  function openDrawer() {
     query = '';
     drawerOpen = true;
     void loadTasks();
-    await tick();
-    if (drawerOpen) document.getElementById('task-switcher-search-drawer')?.focus();
+  }
+
+  function onSearchKeydown(event: KeyboardEvent) {
+    if (
+      event.key !== 'ArrowDown' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.defaultPrevented
+    ) {
+      return;
+    }
+    const wrapper =
+      event.currentTarget instanceof HTMLElement
+        ? event.currentTarget.closest('.task-switcher-popover, .task-switcher-drawer')
+        : null;
+    const first = wrapper?.querySelector<HTMLElement>('.task-switcher-results [data-roving-item]');
+    if (!first) return;
+    event.preventDefault();
+    first.focus();
+  }
+
+  function popoverEdge(edge: RovingEdge) {
+    if (edge !== 'up') return false;
+    const search = document.getElementById('task-switcher-search-popover');
+    if (!search) return false;
+    search.focus();
+    return true;
+  }
+
+  function onPopoverKeydown(event: KeyboardEvent) {
+    if (!popoverEl || event.defaultPrevented) return;
+    if (event.key === 'Tab') trapTab(event, popoverEl);
   }
 
   $effect(() => {
@@ -90,7 +123,17 @@
       query = '';
     }
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        hasOpenModal()
+      ) {
+        return;
+      }
+      event.preventDefault();
       pickerOpen = false;
       query = '';
       desktopTrigger?.focus();
@@ -139,6 +182,7 @@
       aria-label={t('tasks.searchPlaceholder')}
       autocomplete="off"
       spellcheck="false"
+      onkeydown={onSearchKeydown}
     />
   </div>
 {/snippet}
@@ -178,6 +222,7 @@
             href={`/tasks/${task.id}`}
             class={`task-switcher-item ${task.id === taskId ? 'active' : ''}`}
             aria-current={task.id === taskId ? 'page' : undefined}
+            data-roving-item
             onclick={closeOverlays}
           >
             <span class={`dot task-switcher-dot ${taskDotClass(task)}`}></span>
@@ -235,8 +280,9 @@
         type="button"
         class="btn btn-secondary btn-sm task-switcher-trigger-mobile"
         aria-haspopup="dialog"
+        aria-expanded={drawerOpen}
         aria-label={t('tasks.openList')}
-        onclick={() => void openDrawer()}
+        onclick={openDrawer}
       >
         <Icon name="tasks" size={15} />
         <span>{t('tasks.title')}</span>
@@ -249,10 +295,17 @@
       id="task-switcher-popover"
       class="task-switcher-popover"
       role="dialog"
+      aria-modal="true"
+      tabindex="-1"
       aria-label={t('tasks.selectTask')}
+      bind:this={popoverEl}
+      onkeydown={onPopoverKeydown}
     >
       {@render searchBox('task-switcher-search-popover')}
-      <div class="task-switcher-results">
+      <div
+        class="task-switcher-results"
+        {@attach roving({ orientation: 'vertical', onEdge: popoverEdge })}
+      >
         {@render taskList()}
       </div>
     </div>
@@ -269,10 +322,11 @@
   description={t('tasks.selectTaskDesc')}
   size="sm"
   placement="side"
+  initialFocus="#task-switcher-search-drawer"
 >
   <div class="task-switcher-drawer">
     {@render searchBox('task-switcher-search-drawer')}
-    <div class="task-switcher-results">
+    <div class="task-switcher-results" {@attach roving({ orientation: 'vertical' })}>
       {@render taskList()}
     </div>
   </div>
