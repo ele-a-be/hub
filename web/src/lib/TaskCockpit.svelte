@@ -105,6 +105,77 @@
   let moduleTimer: ReturnType<typeof setTimeout> | null = null;
   let ws: WebSocket | null = null;
   let unmounted = false;
+  let conversationEnd = $state<HTMLElement | null>(null);
+  let followConversation = $state(true);
+  let newActivity = $state(false);
+  let initialAnchorDone = false;
+  let lastConversationKey = '';
+  let resizeObserver: ResizeObserver | null = null;
+
+  const FOLLOW_THRESHOLD = 96;
+  const CONVERSATION_GAP = 16;
+
+  let conversationKey = $derived.by(() => {
+    const messages = task?.messages ?? [];
+    const last = messages[messages.length - 1];
+    return `${messages.length}|${last?.time ?? ''}|${last?.role ?? ''}|${last?.text ?? ''}`;
+  });
+
+  function scrollConversationToEnd() {
+    if (!conversationEnd) return;
+    const rect = conversationEnd.getBoundingClientRect();
+    const target = window.scrollY + rect.bottom - window.innerHeight + CONVERSATION_GAP;
+    window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+  }
+
+  function isConversationEndNearViewport() {
+    if (!conversationEnd) return true;
+    const rect = conversationEnd.getBoundingClientRect();
+    return Math.abs(rect.bottom - window.innerHeight) <= FOLLOW_THRESHOLD;
+  }
+
+  function handleWindowScroll() {
+    if (!conversationEnd) return;
+    if (isConversationEndNearViewport()) {
+      followConversation = true;
+      newActivity = false;
+    } else {
+      followConversation = false;
+    }
+  }
+
+  function handleWindowResize() {
+    if (initialAnchorDone && followConversation) scrollConversationToEnd();
+  }
+
+  $effect(() => {
+    if (loading || !task || !conversationEnd) return;
+    const key = conversationKey;
+    if (key === lastConversationKey) return;
+    const hadMessages = lastConversationKey !== '' && !lastConversationKey.startsWith('0|');
+    lastConversationKey = key;
+    const messageCount = task.messages?.length ?? 0;
+    if (messageCount === 0) return;
+    if (!initialAnchorDone) {
+      initialAnchorDone = true;
+      followConversation = true;
+      newActivity = false;
+      scrollConversationToEnd();
+      return;
+    }
+    if (!hadMessages) {
+      followConversation = true;
+      newActivity = false;
+      scrollConversationToEnd();
+      return;
+    }
+    if (followConversation) {
+      newActivity = false;
+      scrollConversationToEnd();
+    } else {
+      newActivity = true;
+    }
+  });
 
   async function getJSON<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(url, init);
@@ -225,6 +296,8 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text }),
       });
+      followConversation = true;
+      newActivity = false;
       task = data.task;
       syncAnswers(data.task);
       messageText = '';
@@ -488,6 +561,14 @@
     void loadTask();
     void loadModule(false);
     connectWS();
+    window.addEventListener('scroll', handleWindowScroll, { passive: true });
+    window.addEventListener('resize', handleWindowResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        if (initialAnchorDone && followConversation) scrollConversationToEnd();
+      });
+      resizeObserver.observe(document.body);
+    }
     const poll = setInterval(() => {
       if (!wsConnected) {
         void loadTask();
@@ -499,6 +580,10 @@
       clearInterval(poll);
       if (wsRetry !== null) clearTimeout(wsRetry);
       if (moduleTimer !== null) clearTimeout(moduleTimer);
+      resizeObserver?.disconnect();
+      resizeObserver = null;
+      window.removeEventListener('scroll', handleWindowScroll);
+      window.removeEventListener('resize', handleWindowResize);
       try {
         ws?.close();
       } catch {
@@ -669,7 +754,7 @@
       </section>
     {/if}
 
-    <section class="rounded-2xl border border-white/8 bg-white/[0.03] p-5">
+    <section bind:this={conversationEnd} class="rounded-2xl border border-white/8 bg-white/[0.03] p-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-medium text-white">Conversation</h2>
         <span class="text-[11px] text-zinc-500">{task.messages?.length ?? 0} message{task.messages?.length === 1 ? '' : 's'}</span>
@@ -697,6 +782,16 @@
         </div>
       </form>
     </section>
+    {#if newActivity && !followConversation}
+      <button
+        type="button"
+        onclick={() => { followConversation = true; newActivity = false; scrollConversationToEnd(); }}
+        class="fixed bottom-5 right-5 z-20 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-zinc-950/90 px-4 py-2 text-xs font-medium text-emerald-100 shadow-xl shadow-black/40 backdrop-blur transition hover:bg-zinc-900"
+      >
+        <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+        New messages · Jump to latest ↓
+      </button>
+    {/if}
 
     {#if moduleError}
       <div class="rounded-2xl border border-amber-300/20 bg-amber-300/10 px-4 py-3 text-xs text-amber-100">{moduleError}</div>
