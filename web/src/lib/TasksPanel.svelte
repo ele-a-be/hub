@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AttachmentDrafts from './AttachmentDrafts.svelte';
+  import { ta } from './attachment-i18n';
+  import { addPendingFiles, clipboardFiles, uploadAttachments, type TaskAttachment } from './attachments';
 
   type Worker = {
     id: string;
@@ -13,7 +16,7 @@
     active_task_id?: string;
     resource_ready?: boolean;
   };
-  type TaskMessage = { role: string; text: string; time: string };
+  type TaskMessage = { role: string; text: string; time: string; attachments?: TaskAttachment[] };
   type Repo = { full_name: string; slug: string; kind: string; default_branch?: string; private?: boolean };
   type Task = {
     id: string;
@@ -50,6 +53,10 @@
   let error = $state('');
   let submitting = $state(false);
   let lastUpdated = $state('');
+  let pendingFiles = $state<File[]>([]);
+  let attachmentError = $state('');
+  let dragging = $state(false);
+  let fileInput: HTMLInputElement | undefined = $state();
   let form = $state({
     title: '',
     prompt: '',
@@ -86,27 +93,93 @@
     }
   }
 
+  function addFiles(incoming: File[]) {
+    if (incoming.length === 0) return;
+    attachmentError = '';
+    const result = addPendingFiles(pendingFiles, incoming);
+    if (result.error) {
+      attachmentError = result.error;
+      return;
+    }
+    pendingFiles = result.files;
+  }
+
+  function handleFileInput(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.files) addFiles(Array.from(input.files));
+    input.value = '';
+  }
+
+  function removePendingFile(index: number) {
+    pendingFiles = pendingFiles.filter((_, current) => current !== index);
+    attachmentError = '';
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (submitting) return;
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      dragging = true;
+    }
+  }
+
+  function handleDragLeave(event: DragEvent) {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !(event.currentTarget as HTMLElement).contains(related)) {
+      dragging = false;
+    }
+  }
+
+  function handleDrop(event: DragEvent) {
+    event.preventDefault();
+    dragging = false;
+    if (submitting) return;
+    const files = event.dataTransfer?.files;
+    if (files?.length) addFiles(Array.from(files));
+  }
+
+  function handlePaste(event: ClipboardEvent) {
+    if (submitting) return;
+    const files = clipboardFiles(event.clipboardData);
+    if (files.length > 0) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  }
+
   async function createTask() {
     error = '';
+    attachmentError = '';
     if (!form.prompt.trim()) {
       error = 'Write a prompt for the agent.';
       return;
     }
     submitting = true;
     try {
+      const uploaded = pendingFiles.length > 0 ? await uploadAttachments(pendingFiles) : [];
+      const payload: {
+        title: string;
+        prompt: string;
+        repo: string;
+        agent: string;
+        worker_class: string;
+        attachments?: string[];
+      } = {
+        title: form.title,
+        prompt: form.prompt,
+        repo: form.repo,
+        agent: form.agent,
+        worker_class: form.worker_class,
+      };
+      if (uploaded.length > 0) payload.attachments = uploaded.map((attachment) => attachment.id);
       const created = await getJSON<{ task: Task }>('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: form.title,
-          prompt: form.prompt,
-          repo: form.repo,
-          agent: form.agent,
-          worker_class: form.worker_class,
-        }),
+        body: JSON.stringify(payload),
       });
       form.title = '';
       form.prompt = '';
+      pendingFiles = [];
       window.location.href = `/tasks/${created.task.id}`;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Unable to queue task';
@@ -224,9 +297,43 @@
             <label for="task-title" class="text-[11px] text-zinc-400">Title <span class="text-zinc-600">(optional)</span></label>
             <input id="task-title" bind:value={form.title} maxlength="120" class="mt-1 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/50" placeholder="Short summary" />
           </div>
-          <div>
+          <div
+            class={`rounded-xl transition ${dragging ? 'bg-sky-400/[0.06] ring-2 ring-sky-400/40' : ''}`}
+            ondragover={handleDragOver}
+            ondragleave={handleDragLeave}
+            ondrop={handleDrop}
+          >
             <label for="task-prompt" class="text-[11px] text-zinc-400">Prompt</label>
-            <textarea id="task-prompt" bind:value={form.prompt} rows="5" class="mt-1 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs leading-5 text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/50" placeholder="Describe what the agent should do…"></textarea>
+            <textarea
+              id="task-prompt"
+              bind:value={form.prompt}
+              onpaste={handlePaste}
+              rows="5"
+              class="mt-1 w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-xs leading-5 text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/50"
+              placeholder="Describe what the agent should do…"
+            ></textarea>
+            <AttachmentDrafts files={pendingFiles} disabled={submitting} onremove={removePendingFile} />
+            {#if attachmentError}
+              <p class="mt-2 text-[11px] leading-4 text-rose-300" role="alert">{attachmentError}</p>
+            {/if}
+            <div class="mt-2 flex items-center gap-2">
+              <input bind:this={fileInput} type="file" multiple class="sr-only" tabindex="-1" aria-hidden="true" onchange={handleFileInput} />
+              <button
+                type="button"
+                onclick={() => fileInput?.click()}
+                disabled={submitting}
+                aria-label={ta('attach')}
+                title={ta('attach')}
+                class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M20 11.5l-8.6 8.6a5 5 0 01-7-7L14 3.5a3.5 3.5 0 015 5l-9.5 9.5a2 2 0 01-2.8-2.8l8.4-8.4" />
+                </svg>
+              </button>
+              <p class="min-w-0 flex-1 text-[11px] leading-4 text-zinc-500">
+                {dragging ? ta('drop') : ta('attachHint')}
+              </p>
+            </div>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div>

@@ -10,6 +10,7 @@ import (
 	"path"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -21,20 +22,22 @@ type TaskManager struct {
 	github  *githubAppService
 	cfg     config
 
+	attachments   *attachmentStore
 	resources     func() hostResources
 	queuedAlert   func(TaskRecord)
 	systemDeploys *SystemDeployManager
 }
 
 type taskRequest struct {
-	Title       string `json:"title"`
-	Prompt      string `json:"prompt"`
-	Repo        string `json:"repo"`
-	Directory   string `json:"directory"`
-	Model       string `json:"model"`
-	Agent       string `json:"agent"`
-	WorkerClass string `json:"worker_class"`
-	FromPlanID  string `json:"from_plan_id"`
+	Title       string   `json:"title"`
+	Prompt      string   `json:"prompt"`
+	Repo        string   `json:"repo"`
+	Directory   string   `json:"directory"`
+	Model       string   `json:"model"`
+	Agent       string   `json:"agent"`
+	WorkerClass string   `json:"worker_class"`
+	FromPlanID  string   `json:"from_plan_id"`
+	Attachments []string `json:"attachments"`
 }
 
 type openCodeMessage struct {
@@ -61,6 +64,15 @@ func newTaskManager(store *Store, workers *WorkerManager, pushes *pushService, g
 		cfg:       cfg,
 		resources: readHostResources,
 	}
+	dataDir := cfg.dataDir
+	if dataDir == "" && store != nil {
+		dataDir = store.DataDir()
+	}
+	if store, err := newAttachmentStore(dataDir); err == nil {
+		manager.attachments = store
+	} else {
+		log.Printf("tasks: attachment storage unavailable: %v", err)
+	}
 	manager.queuedAlert = manager.notifyQueued
 	return manager
 }
@@ -71,7 +83,9 @@ func (m *TaskManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 	mux.HandleFunc("GET /api/workers", auth.RequireAuth(m.handleWorkers))
 	mux.HandleFunc("GET /api/tasks", auth.RequireAuth(m.handleListTasks))
 	mux.HandleFunc("POST /api/tasks", auth.RequireAuth(m.handleCreateTask))
+	mux.HandleFunc("POST /api/uploads", auth.RequireAuth(m.handleUploadAttachments))
 	mux.HandleFunc("GET /api/tasks/{id}", auth.RequireAuth(m.handleGetTask))
+	mux.HandleFunc("GET /api/tasks/{id}/attachments/{attachmentID}", auth.RequireAuth(m.handleGetTaskAttachment))
 	mux.HandleFunc("POST /api/tasks/{id}/cancel", auth.RequireAuth(m.handleCancelTask))
 	mux.HandleFunc("POST /api/tasks/{id}/messages", auth.RequireAuth(m.handleSendMessage))
 	mux.HandleFunc("POST /api/tasks/{id}/retry", auth.RequireAuth(m.handleRetryTask))
@@ -82,6 +96,7 @@ func (m *TaskManager) registerRoutes(mux *http.ServeMux, auth *AuthService) {
 
 func (m *TaskManager) Run(ctx context.Context) {
 	m.tick(ctx)
+	lastCleanup := time.Now()
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -92,7 +107,27 @@ func (m *TaskManager) Run(ctx context.Context) {
 			runCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			m.tick(runCtx)
 			cancel()
+			if time.Since(lastCleanup) >= time.Hour {
+				lastCleanup = time.Now()
+				m.cleanupAttachments()
+			}
 		}
+	}
+}
+
+func (m *TaskManager) cleanupAttachments() {
+	if m.attachments == nil {
+		return
+	}
+	if err := m.attachments.cleanupStale(time.Now().UTC()); err != nil {
+		log.Printf("tasks: cleanup stale uploads: %v", err)
+	}
+	active := map[string]bool{}
+	for _, task := range m.store.ListTasks() {
+		active[task.ID] = true
+	}
+	if err := m.attachments.cleanupOrphans(active); err != nil {
+		log.Printf("tasks: cleanup orphan attachments: %v", err)
 	}
 }
 
@@ -203,6 +238,43 @@ func modelRef(_ string) map[string]string {
 	}
 }
 
+type promptResult struct {
+	ID      string
+	Created time.Time
+}
+
+// sendSessionPrompt posts a user prompt to the worker session and includes
+// file attachments as data URLs when present.
+func (m *TaskManager) sendSessionPrompt(ctx context.Context, workerID, sessionID, text string, files []map[string]any) (promptResult, error) {
+	payload := map[string]any{"text": text}
+	if len(files) > 0 {
+		payload["files"] = files
+		// Attachments can be several megabytes of base64; do not let the
+		// periodic 25s task tick deadline abort the upload to the worker.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), attachmentPromptTimeout)
+		defer cancel()
+	}
+	raw, err := m.workers.requestLong(ctx, workerID, http.MethodPost, "/api/session/"+sessionID+"/prompt", payload)
+	if err != nil {
+		return promptResult{}, err
+	}
+	var response struct {
+		Data struct {
+			ID   string `json:"id"`
+			Time struct {
+				Created int64 `json:"created"`
+			} `json:"time"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(raw, &response)
+	result := promptResult{ID: response.Data.ID}
+	if response.Data.Time.Created > 0 {
+		result.Created = time.UnixMilli(response.Data.Time.Created).UTC()
+	}
+	return result, nil
+}
+
 func (m *TaskManager) startTask(ctx context.Context, task TaskRecord, workerID string) {
 	log.Printf("tasks: starting %s on %s (model=%s agent=%s dir=%s repo=%s)", task.ID, workerID, task.Model, task.Agent, task.Directory, task.Repo)
 	agent := task.Agent
@@ -268,13 +340,38 @@ func (m *TaskManager) startTask(ctx context.Context, task TaskRecord, workerID s
 		log.Printf("tasks: update after create: %v", err)
 		return
 	}
+	var files []map[string]any
+	if len(task.PromptAttachments) > 0 {
+		if m.attachments == nil {
+			m.failTask(task.ID, "send prompt: attachment storage is not configured")
+			return
+		}
+		files, err = m.attachments.promptFilesForTask(task.ID, task.PromptAttachments)
+		if err != nil {
+			m.failTask(task.ID, "send prompt: "+err.Error())
+			return
+		}
+	}
 	prompt := buildTaskPrompt(task, m.store.ListRepos(), m.cfg)
-	_, err = m.workers.request(ctx, workerID, http.MethodPost, "/api/session/"+created.Data.ID+"/prompt", map[string]any{
-		"text": prompt,
-	})
+	result, err := m.sendSessionPrompt(ctx, workerID, created.Data.ID, prompt, files)
 	if err != nil {
 		m.failTask(task.ID, "send prompt: "+err.Error())
 		return
+	}
+	messageTime := result.Created
+	if messageTime.IsZero() {
+		messageTime = time.Now().UTC()
+	}
+	if _, err := m.store.UpdateTask(task.ID, func(t *TaskRecord) error {
+		t.Messages = append(t.Messages, TaskMessage{
+			Role:        "user",
+			Text:        truncate(task.Prompt, 4000),
+			Time:        messageTime,
+			Attachments: cloneAttachments(task.PromptAttachments),
+		})
+		return nil
+	}); err != nil {
+		log.Printf("tasks: seed initial message %s: %v", task.ID, err)
 	}
 	log.Printf("tasks: %s prompted in session %s", task.ID, created.Data.ID)
 }
@@ -307,43 +404,68 @@ type sessionMessageSnapshot struct {
 	PendingFormInfos []formInfo
 }
 
-func (m *TaskManager) fetchSessionSnapshot(ctx context.Context, workerID, sessionID, agent string) (sessionMessageSnapshot, error) {
-	snapshot := sessionMessageSnapshot{}
-	rawMessages, err := m.workers.request(ctx, workerID, http.MethodGet, "/api/session/"+sessionID+"/message?limit=30", nil)
+func (m *TaskManager) fetchTypedMessages(ctx context.Context, workerID, sessionID, messageType string, limit int) ([]openCodeMessage, error) {
+	apiPath := "/api/session/" + sessionID + "/message?type=" + url.QueryEscape(messageType) + "&limit=" + strconv.Itoa(limit)
+	rawMessages, err := m.workers.request(ctx, workerID, http.MethodGet, apiPath, nil)
 	if err != nil {
-		return snapshot, err
+		return nil, err
 	}
 	var messageResponse struct {
 		Data []openCodeMessage `json:"data"`
 	}
 	if err := json.Unmarshal(rawMessages, &messageResponse); err != nil {
+		return nil, err
+	}
+	messages := make([]openCodeMessage, 0, len(messageResponse.Data))
+	for _, message := range messageResponse.Data {
+		if message.Type == messageType {
+			messages = append(messages, message)
+		}
+	}
+	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Time.Created < messages[j].Time.Created })
+	return messages, nil
+}
+
+func mergeTranscriptMessages(existing []TaskMessage, assistant []TaskMessage) []TaskMessage {
+	merged := make([]TaskMessage, 0, len(existing)+len(assistant))
+	for _, message := range existing {
+		if message.Role == "user" {
+			merged = append(merged, message)
+		}
+	}
+	merged = append(merged, assistant...)
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Time.Before(merged[j].Time) })
+	if len(merged) > 30 {
+		merged = merged[len(merged)-30:]
+	}
+	return merged
+}
+
+func (m *TaskManager) fetchSessionSnapshot(ctx context.Context, workerID, sessionID, agent string, since time.Time) (sessionMessageSnapshot, error) {
+	snapshot := sessionMessageSnapshot{}
+	assistantMessages, err := m.fetchTypedMessages(ctx, workerID, sessionID, "assistant", 30)
+	if err != nil {
 		return snapshot, err
 	}
-	messages := messageResponse.Data
-	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Time.Created < messages[j].Time.Created })
-	snapshot.Messages = messages
+	idleMessages, err := m.fetchTypedMessages(ctx, workerID, sessionID, "idle", 30)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Messages = assistantMessages
 
-	transcript := make([]TaskMessage, 0, len(messages))
+	transcript := make([]TaskMessage, 0, len(assistantMessages))
 	summary := ""
-	for _, message := range messages {
-		switch message.Type {
-		case "user":
-			text := strings.TrimSpace(message.Text)
-			if text != "" {
-				transcript = append(transcript, TaskMessage{Role: "user", Text: truncate(text, 4000), Time: time.UnixMilli(message.Time.Created).UTC()})
+	for _, message := range assistantMessages {
+		parts := make([]string, 0, len(message.Content))
+		for _, part := range message.Content {
+			if part.Type == "text" && strings.TrimSpace(part.Text) != "" {
+				parts = append(parts, strings.TrimSpace(part.Text))
 			}
-		case "assistant":
-			parts := make([]string, 0, len(message.Content))
-			for _, part := range message.Content {
-				if part.Type == "text" && strings.TrimSpace(part.Text) != "" {
-					parts = append(parts, strings.TrimSpace(part.Text))
-				}
-			}
-			text := strings.Join(parts, "\n")
-			if text != "" {
-				summary = truncate(text, 12000)
-				transcript = append(transcript, TaskMessage{Role: "assistant", Text: truncate(text, 4000), Time: time.UnixMilli(message.Time.Created).UTC()})
-			}
+		}
+		text := strings.Join(parts, "\n")
+		if text != "" {
+			summary = truncate(text, 12000)
+			transcript = append(transcript, TaskMessage{Role: "assistant", Text: truncate(text, 4000), Time: time.UnixMilli(message.Time.Created).UTC()})
 		}
 	}
 	if len(transcript) > 30 {
@@ -351,19 +473,29 @@ func (m *TaskManager) fetchSessionSnapshot(ctx context.Context, workerID, sessio
 	}
 	snapshot.Transcript = transcript
 	snapshot.Summary = summary
-	if len(messages) > 0 {
-		last := messages[len(messages)-1]
-		snapshot.Last = &last
-		if last.Type == "idle" {
+
+	var latestAssistantTime int64
+	if len(assistantMessages) > 0 {
+		latestAssistantTime = assistantMessages[len(assistantMessages)-1].Time.Created
+	}
+	if len(idleMessages) > 0 {
+		lastIdle := idleMessages[len(idleMessages)-1]
+		snapshot.Last = &lastIdle
+		idleAfterAssistant := lastIdle.Time.Created >= latestAssistantTime
+		idleAfterPrompt := since.IsZero() || lastIdle.Time.Created >= since.UnixMilli()
+		if idleAfterAssistant && idleAfterPrompt {
 			snapshot.Idle = true
-			snapshot.Outcome = last.Outcome
-			if last.Outcome != "succeeded" {
-				snapshot.ErrorText = "session ended with outcome: " + last.Outcome
-				if message := errorString(last.Error); message != "" {
+			snapshot.Outcome = lastIdle.Outcome
+			if lastIdle.Outcome != "succeeded" {
+				snapshot.ErrorText = "session ended with outcome: " + lastIdle.Outcome
+				if message := errorString(lastIdle.Error); message != "" {
 					snapshot.ErrorText = message
 				}
 			}
 		}
+	} else if len(assistantMessages) > 0 {
+		lastAssistant := assistantMessages[len(assistantMessages)-1]
+		snapshot.Last = &lastAssistant
 	}
 	if agent == "plan" {
 		if forms, err := m.fetchSessionForms(ctx, workerID, sessionID); err == nil {
@@ -374,17 +506,22 @@ func (m *TaskManager) fetchSessionSnapshot(ctx context.Context, workerID, sessio
 }
 
 func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
-	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.SessionID, task.Agent)
+	var since time.Time
+	for _, message := range task.Messages {
+		if message.Role == "user" && message.Time.After(since) {
+			since = message.Time
+		}
+	}
+	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.SessionID, task.Agent, since)
 	if err != nil {
 		return
 	}
-	messages := snapshot.Messages
-	transcript := snapshot.Transcript
+	transcript := mergeTranscriptMessages(task.Messages, snapshot.Transcript)
 	summary := snapshot.Summary
 	errorText := snapshot.ErrorText
 
 	pending := []PendingPermission{}
-	if len(messages) > 0 && messages[len(messages)-1].Type != "idle" {
+	if !snapshot.Idle {
 		rawPermissions, err := m.workers.request(ctx, task.WorkerID, http.MethodGet, "/api/session/"+task.SessionID+"/permission", nil)
 		if err == nil {
 			var permissionResponse struct {
@@ -448,7 +585,7 @@ func (m *TaskManager) pollTask(ctx context.Context, task TaskRecord) {
 		t.Status = storeStatus
 		t.Summary = summary
 		t.Error = errorText
-		t.Messages = transcript
+		t.Messages = mergeTranscriptMessages(t.Messages, snapshot.Transcript)
 		t.Permissions = pending
 		if t.PendingForm != nil && (pendingForm == nil || t.PendingForm.ID != pendingForm.ID) {
 			record := TaskFormRecord{ID: t.PendingForm.ID, Title: t.PendingForm.Title, Fields: t.PendingForm.Fields, Status: "cancelled", Message: "closed before an answer was received", AskedAt: t.PendingForm.AskedAt, AnsweredAt: now}
@@ -743,23 +880,43 @@ func (m *TaskManager) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	if branch != "" {
 		branch = workspaceBranch + taskID
 	}
+	var promptAttachments []TaskAttachment
+	if len(req.Attachments) > 0 {
+		store, err := m.attachmentStore()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "attachment storage is not configured")
+			return
+		}
+		claimed, err := store.claimUploads(taskID, req.Attachments)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		promptAttachments = claimed
+	}
 	task := TaskRecord{
-		ID:            taskID,
-		Title:         title,
-		Prompt:        req.Prompt,
-		Directory:     directory,
-		Repo:          repoFull,
-		Branch:        branch,
-		Model:         "flash",
-		Agent:         agent,
-		WorkerClass:   workerClass,
-		Status:        "queued",
-		PlanAmbiguous: planAmbiguous,
-		SourcePlanID:  sourcePlanID,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:                taskID,
+		Title:             title,
+		Prompt:            req.Prompt,
+		Directory:         directory,
+		Repo:              repoFull,
+		Branch:            branch,
+		Model:             "flash",
+		Agent:             agent,
+		WorkerClass:       workerClass,
+		Status:            "queued",
+		PlanAmbiguous:     planAmbiguous,
+		SourcePlanID:      sourcePlanID,
+		PromptAttachments: promptAttachments,
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 	if err := m.store.CreateTask(task); err != nil {
+		if len(promptAttachments) > 0 {
+			if store, storeErr := m.attachmentStore(); storeErr == nil {
+				store.deleteTask(taskID)
+			}
+		}
 		writeError(w, http.StatusInternalServerError, "unable to create task")
 		return
 	}
@@ -861,7 +1018,8 @@ func (m *TaskManager) handleSendMessage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text        string   `json:"text"`
+		Attachments []string `json:"attachments"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid message payload")
@@ -888,8 +1046,54 @@ func (m *TaskManager) handleSendMessage(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "task has no active session yet")
 		return
 	}
+	var attachments []TaskAttachment
+	if len(body.Attachments) > 0 {
+		controller := http.NewResponseController(w)
+		_ = controller.SetWriteDeadline(time.Now().Add(attachmentPromptTimeout))
+		store, err := m.attachmentStore()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "attachment storage is not configured")
+			return
+		}
+		claimed, err := store.claimUploads(id, body.Attachments)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		attachments = claimed
+	}
+	var files []map[string]any
+	if len(attachments) > 0 {
+		store, _ := m.attachmentStore()
+		var err error
+		files, err = store.promptFilesForTask(id, attachments)
+		if err != nil {
+			store.deleteTaskAttachments(id, attachmentIDs(attachments))
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	result, err := m.sendSessionPrompt(r.Context(), task.WorkerID, task.SessionID, text, files)
+	if err != nil {
+		if len(attachments) > 0 {
+			if store, storeErr := m.attachmentStore(); storeErr == nil {
+				store.deleteTaskAttachments(id, attachmentIDs(attachments))
+			}
+		}
+		writeError(w, http.StatusBadGateway, "worker could not accept the message")
+		return
+	}
 	now := time.Now().UTC()
-	message := TaskMessage{Role: "user", Text: truncate(text, 4000), Time: now}
+	messageTime := result.Created
+	if messageTime.IsZero() {
+		messageTime = now
+	}
+	message := TaskMessage{
+		Role:        "user",
+		Text:        truncate(text, 4000),
+		Time:        messageTime,
+		Attachments: cloneAttachments(attachments),
+	}
 	if task.Status == "running" {
 		updated, err := m.store.UpdateTask(id, func(t *TaskRecord) error {
 			t.Messages = append(t.Messages, message)
@@ -897,10 +1101,6 @@ func (m *TaskManager) handleSendMessage(w http.ResponseWriter, r *http.Request) 
 		})
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "unable to update task")
-			return
-		}
-		if _, err := m.workers.request(r.Context(), task.WorkerID, http.MethodPost, "/api/session/"+task.SessionID+"/prompt", map[string]any{"text": text}); err != nil {
-			writeError(w, http.StatusBadGateway, "worker could not accept the message")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"task": decorateTask(updated)})
@@ -925,17 +1125,15 @@ func (m *TaskManager) handleSendMessage(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "unable to reopen task")
 		return
 	}
-	if _, err := m.workers.request(r.Context(), task.WorkerID, http.MethodPost, "/api/session/"+task.SessionID+"/prompt", map[string]any{"text": text}); err != nil {
-		_, _ = m.store.UpdateTask(id, func(t *TaskRecord) error {
-			t.Status = "failed"
-			t.Error = "send message: " + err.Error()
-			t.FinishedAt = &now
-			return nil
-		})
-		writeError(w, http.StatusBadGateway, "worker could not accept the message")
-		return
-	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"task": decorateTask(updated)})
+}
+
+func attachmentIDs(attachments []TaskAttachment) []string {
+	ids := make([]string, 0, len(attachments))
+	for _, attachment := range attachments {
+		ids = append(ids, attachment.ID)
+	}
+	return ids
 }
 
 func (m *TaskManager) handleRetryTask(w http.ResponseWriter, r *http.Request) {

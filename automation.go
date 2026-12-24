@@ -453,7 +453,7 @@ func (m *TaskManager) pollReview(ctx context.Context, task TaskRecord) {
 		m.failTask(task.ID, "automation: automated review timed out")
 		return
 	}
-	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.ReviewSessionID, "")
+	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.ReviewSessionID, "", time.Time{})
 	if err != nil {
 		return
 	}
@@ -749,7 +749,7 @@ func (m *TaskManager) pollKB(ctx context.Context, task TaskRecord) {
 		finish("failed: timeout")
 		return
 	}
-	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.KBSessionID, "")
+	snapshot, err := m.fetchSessionSnapshot(ctx, task.WorkerID, task.KBSessionID, "", time.Time{})
 	if err != nil {
 		return
 	}

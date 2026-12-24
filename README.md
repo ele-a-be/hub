@@ -16,6 +16,19 @@ OpenCode Go usage, previews, agents and the knowledge base.
   actions; task completion notifications point to `/tasks/<id>`. `GET /api/ws`
   is an authenticated WebSocket that pushes `task.updated` and `module.job`
   events; the cockpit reconnects automatically and falls back to 8 s polling.
+- **Task attachments**: task creation and cockpit follow-up messages accept
+  images and files (button, drag & drop and clipboard paste) with limits of
+  10 MB per file, 5 files and 25 MB per message; text is still required.
+  Uploads are staged through authenticated `POST /api/uploads`, stored privately
+  under `HUB_DATA_DIR/attachments` (0600) and linked to the task message
+  metadata, never written into the repository workspace. The Hub forwards them
+  to OpenCode as `files` data URLs on `POST /api/session/{id}/prompt`, serves
+  them only to authenticated task views via
+  `GET /api/tasks/{id}/attachments/{attachmentID}` (inline only for safe raster
+  images, download otherwise), cleans stale uploads after 24 h and never embeds
+  attachment bytes in `state.json`. Task polling only fetches `assistant` and
+  `idle` session messages so inline user file data is not downloaded every 3 s;
+  user messages and attachment metadata are merged from Hub state.
 - **Declarative project modules**: repositories can add
   `.ele-a-be/panel.json` to declare status command, widgets (`cards`, `metrics`,
   `table`, `markdown`) and allowlisted actions (`params` select/text/number/

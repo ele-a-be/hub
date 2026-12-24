@@ -37,10 +37,19 @@ type PushSubscriptionRecord struct {
 	CreatedAt    time.Time            `json:"created_at"`
 }
 
+type TaskAttachment struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+	Size int64  `json:"size"`
+	Kind string `json:"kind"`
+}
+
 type TaskMessage struct {
-	Role string    `json:"role"`
-	Text string    `json:"text"`
-	Time time.Time `json:"time"`
+	Role        string           `json:"role"`
+	Text        string           `json:"text"`
+	Time        time.Time        `json:"time"`
+	Attachments []TaskAttachment `json:"attachments,omitempty"`
 }
 
 type PendingPermission struct {
@@ -115,6 +124,7 @@ type TaskRecord struct {
 	SourcePlanID       string              `json:"source_plan_id,omitempty"`
 	Error              string              `json:"error,omitempty"`
 	Summary            string              `json:"summary,omitempty"`
+	PromptAttachments  []TaskAttachment    `json:"prompt_attachments,omitempty"`
 	Messages           []TaskMessage       `json:"messages,omitempty"`
 	Permissions        []PendingPermission `json:"permissions,omitempty"`
 	PendingForm        *PendingForm        `json:"pending_form,omitempty"`
@@ -216,8 +226,13 @@ type persistentState struct {
 type Store struct {
 	mu       sync.Mutex
 	path     string
+	dataDir  string
 	data     persistentState
 	taskHook func(TaskRecord)
+}
+
+func (s *Store) DataDir() string {
+	return s.dataDir
 }
 
 func (s *Store) SetTaskHook(hook func(TaskRecord)) {
@@ -237,7 +252,7 @@ func newStore(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data dir: %w", err)
 	}
-	s := &Store{path: filepath.Join(dataDir, "state.json")}
+	s := &Store{path: filepath.Join(dataDir, "state.json"), dataDir: dataDir}
 	if raw, err := os.ReadFile(s.path); err == nil {
 		if err := json.Unmarshal(raw, &s.data); err != nil {
 			return nil, fmt.Errorf("parse state: %w", err)
@@ -607,10 +622,24 @@ func cloneTimePtr(value *time.Time) *time.Time {
 	return &copy
 }
 
+func cloneAttachments(items []TaskAttachment) []TaskAttachment {
+	if items == nil {
+		return nil
+	}
+	return append([]TaskAttachment{}, items...)
+}
+
 func cloneTask(task TaskRecord) TaskRecord {
 	out := task
+	if task.PromptAttachments != nil {
+		out.PromptAttachments = cloneAttachments(task.PromptAttachments)
+	}
 	if task.Messages != nil {
-		out.Messages = append([]TaskMessage(nil), task.Messages...)
+		out.Messages = make([]TaskMessage, len(task.Messages))
+		for i, message := range task.Messages {
+			out.Messages[i] = message
+			out.Messages[i].Attachments = cloneAttachments(message.Attachments)
+		}
 	}
 	if task.Permissions != nil {
 		out.Permissions = make([]PendingPermission, len(task.Permissions))

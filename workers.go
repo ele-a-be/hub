@@ -38,8 +38,9 @@ type WorkerStatus struct {
 }
 
 type WorkerManager struct {
-	configs []workerConfig
-	client  *http.Client
+	configs    []workerConfig
+	client     *http.Client
+	longClient *http.Client
 
 	mu       sync.Mutex
 	statuses map[string]WorkerStatus
@@ -47,9 +48,10 @@ type WorkerManager struct {
 
 func newWorkerManager(configs []workerConfig) *WorkerManager {
 	manager := &WorkerManager{
-		configs:  configs,
-		client:   &http.Client{Timeout: 6 * time.Second},
-		statuses: map[string]WorkerStatus{},
+		configs:    configs,
+		client:     &http.Client{Timeout: 6 * time.Second},
+		longClient: &http.Client{Timeout: 90 * time.Second},
+		statuses:   map[string]WorkerStatus{},
 	}
 	for _, cfg := range configs {
 		manager.statuses[cfg.ID] = WorkerStatus{
@@ -83,6 +85,19 @@ func (m *WorkerManager) password(cfg workerConfig) (string, error) {
 }
 
 func (m *WorkerManager) request(ctx context.Context, workerID, method, apiPath string, payload any) ([]byte, error) {
+	return m.requestWithClient(ctx, m.client, workerID, method, apiPath, payload)
+}
+
+// requestLong is used for prompts that may carry base64 file attachments.
+func (m *WorkerManager) requestLong(ctx context.Context, workerID, method, apiPath string, payload any) ([]byte, error) {
+	client := m.longClient
+	if client == nil {
+		client = &http.Client{Timeout: 90 * time.Second}
+	}
+	return m.requestWithClient(ctx, client, workerID, method, apiPath, payload)
+}
+
+func (m *WorkerManager) requestWithClient(ctx context.Context, client *http.Client, workerID, method, apiPath string, payload any) ([]byte, error) {
 	cfg, ok := m.get(workerID)
 	if !ok {
 		return nil, errors.New("unknown worker")
@@ -108,7 +123,7 @@ func (m *WorkerManager) request(ctx context.Context, workerID, method, apiPath s
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := m.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

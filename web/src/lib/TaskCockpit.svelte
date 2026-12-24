@@ -1,8 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import ModulePanel from './ModulePanel.svelte';
+  import AttachmentDrafts from './AttachmentDrafts.svelte';
+  import MessageAttachments from './MessageAttachments.svelte';
+  import { ta } from './attachment-i18n';
+  import { addPendingFiles, clipboardFiles, uploadAttachments, type TaskAttachment } from './attachments';
 
-  type TaskMessage = { role: string; text: string; time: string };
+  type TaskMessage = { role: string; text: string; time: string; attachments?: TaskAttachment[] };
   type PendingPermission = { id: string; action: string; resources: string[] };
   type FormOption = { value: string; label: string; description?: string };
   type FormField = {
@@ -96,6 +100,10 @@
   let actionNotice = $state('');
   let messageText = $state('');
   let sending = $state(false);
+  let pendingFiles = $state<File[]>([]);
+  let attachmentError = $state('');
+  let dragging = $state(false);
+  let fileInput: HTMLInputElement | undefined = $state();
   let answering = $state(false);
   let busyAction = $state('');
   let answers = $state<Record<string, any>>({});
@@ -213,21 +221,80 @@
     }
   }
 
+  function addFiles(incoming: File[]) {
+    if (incoming.length === 0) return;
+    attachmentError = '';
+    const result = addPendingFiles(pendingFiles, incoming);
+    if (result.error) {
+      attachmentError = result.error;
+      return;
+    }
+    pendingFiles = result.files;
+  }
+
+  function handleFileInput(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    if (input.files) addFiles(Array.from(input.files));
+    input.value = '';
+  }
+
+  function removePendingFile(index: number) {
+    pendingFiles = pendingFiles.filter((_, current) => current !== index);
+    attachmentError = '';
+  }
+
+  function handleDragOver(event: DragEvent) {
+    if (!canMessage || sending) return;
+    if (event.dataTransfer?.types?.includes('Files')) {
+      event.preventDefault();
+      dragging = true;
+    }
+  }
+
+  function handleDragLeave(event: DragEvent) {
+    const related = event.relatedTarget as Node | null;
+    if (!related || !(event.currentTarget as HTMLElement).contains(related)) {
+      dragging = false;
+    }
+  }
+
+  function handleDrop(event: DragEvent) {
+    event.preventDefault();
+    dragging = false;
+    if (!canMessage || sending) return;
+    const files = event.dataTransfer?.files;
+    if (files?.length) addFiles(Array.from(files));
+  }
+
+  function handlePaste(event: ClipboardEvent) {
+    if (!canMessage || sending) return;
+    const files = clipboardFiles(event.clipboardData);
+    if (files.length > 0) {
+      event.preventDefault();
+      addFiles(files);
+    }
+  }
+
   async function sendMessage() {
     error = '';
     actionNotice = '';
+    attachmentError = '';
     const text = messageText.trim();
     if (!text) return;
     sending = true;
     try {
+      const uploaded = pendingFiles.length > 0 ? await uploadAttachments(pendingFiles) : [];
+      const payload: { text: string; attachments?: string[] } = { text };
+      if (uploaded.length > 0) payload.attachments = uploaded.map((attachment) => attachment.id);
       const data = await getJSON<{ task: Task }>(`/api/tasks/${taskId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(payload),
       });
       task = data.task;
       syncAnswers(data.task);
       messageText = '';
+      pendingFiles = [];
       actionNotice = task.status === 'running' ? 'Message sent to the task session.' : 'Task reopened with your message.';
       scheduleModuleRefresh();
     } catch (err) {
@@ -685,15 +752,52 @@
                 <span>{formatTime(message.time)}</span>
               </div>
               <p class="whitespace-pre-wrap break-words">{message.text}</p>
+              {#if message.attachments && message.attachments.length > 0}
+                <MessageAttachments {taskId} attachments={message.attachments} />
+              {/if}
             </div>
           {/each}
         </div>
       {/if}
-      <form onsubmit={(event) => { event.preventDefault(); void sendMessage(); }} class="mt-4 border-t border-white/8 pt-4">
-        <textarea bind:value={messageText} rows="3" disabled={!canMessage || sending} placeholder={composerHint} class="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-xs leading-5 text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/50 disabled:cursor-not-allowed disabled:opacity-50"></textarea>
+      <form
+        onsubmit={(event) => { event.preventDefault(); void sendMessage(); }}
+        ondragover={handleDragOver}
+        ondragleave={handleDragLeave}
+        ondrop={handleDrop}
+        class={`mt-4 border-t border-white/8 pt-4 transition ${dragging ? 'rounded-xl bg-sky-400/[0.06] ring-2 ring-sky-400/40' : ''}`}
+      >
+        <textarea
+          bind:value={messageText}
+          onpaste={handlePaste}
+          rows="3"
+          disabled={!canMessage || sending}
+          placeholder={composerHint}
+          class="w-full rounded-xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-xs leading-5 text-white outline-none placeholder:text-zinc-600 focus:border-emerald-400/50 disabled:cursor-not-allowed disabled:opacity-50"
+        ></textarea>
+        <AttachmentDrafts files={pendingFiles} disabled={!canMessage || sending} onremove={removePendingFile} />
+        {#if attachmentError}
+          <p class="mt-2 text-[11px] text-rose-300" role="alert">{attachmentError}</p>
+        {/if}
         <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p class="text-[11px] text-zinc-500">{composerHint}</p>
-          <button type="submit" disabled={!canMessage || sending || !messageText.trim()} class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40">{sending ? 'Sending…' : task.status === 'running' ? 'Send message' : 'Reopen & send'}</button>
+          <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+            <input bind:this={fileInput} type="file" multiple class="sr-only" tabindex="-1" aria-hidden="true" onchange={handleFileInput} />
+            <button
+              type="button"
+              onclick={() => fileInput?.click()}
+              disabled={!canMessage || sending}
+              aria-label={ta('attach')}
+              title={ta('attach')}
+              class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 11.5l-8.6 8.6a5 5 0 01-7-7L14 3.5a3.5 3.5 0 015 5l-9.5 9.5a2 2 0 01-2.8-2.8l8.4-8.4" />
+              </svg>
+            </button>
+            <p class="min-w-0 flex-1 text-[11px] leading-4 text-zinc-500">
+              {dragging ? ta('drop') : `${composerHint} ${ta('attachHint')}.`}
+            </p>
+          </div>
+          <button type="submit" disabled={!canMessage || sending || !messageText.trim()} class="rounded-full bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-zinc-200 disabled:cursor-not-allowed disabled:opacity-40">{sending ? (pendingFiles.length > 0 ? ta('uploading') : 'Sending…') : task.status === 'running' ? 'Send message' : 'Reopen & send'}</button>
         </div>
       </form>
     </section>
