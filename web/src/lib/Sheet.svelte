@@ -9,11 +9,21 @@
     title: string;
     description?: string;
     size?: 'sm' | 'md' | 'lg' | 'xl';
+    placement?: 'auto' | 'side';
     children: Snippet;
     footer?: Snippet;
   };
 
-  let { open = false, onclose, title, description = '', size = 'md', children, footer }: Props = $props();
+  let {
+    open = false,
+    onclose,
+    title,
+    description = '',
+    size = 'md',
+    placement = 'auto',
+    children,
+    footer,
+  }: Props = $props();
 
   let dialog = $state<HTMLDialogElement>();
   const titleId = `sheet-title-${Math.random().toString(36).slice(2, 9)}`;
@@ -38,7 +48,7 @@
 
 <dialog
   bind:this={dialog}
-  class={`sheet sheet-${size}`}
+  class={`sheet sheet-${size} ${placement === 'side' ? 'sheet-side' : ''}`}
   aria-labelledby={titleId}
   oncancel={(event) => {
     event.preventDefault();

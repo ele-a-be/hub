@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import ModulePanel from './ModulePanel.svelte';
   import Icon from './Icon.svelte';
+  import TaskSwitcher from './TaskSwitcher.svelte';
   import { navigate } from './router.svelte';
   import { t } from './settings.svelte';
   import { formatDateTime } from './format';
@@ -474,10 +475,7 @@
 </script>
 
 <div>
-  <a class="back-link" href="/tasks">
-    <Icon name="arrowLeft" size={14} />
-    {t('tasks.backToList')}
-  </a>
+  <TaskSwitcher {taskId} title={task?.title} />
 
   {#if error || actionNotice}
     <div class="view-alerts">

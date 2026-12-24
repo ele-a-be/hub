@@ -26,6 +26,9 @@ OpenCode Go usage, previews, agents and the knowledge base.
   actions; task completion notifications point to `/tasks/<id>`. `GET /api/ws`
   is an authenticated WebSocket that pushes `task.updated` and `module.job`
   events; the cockpit reconnects automatically and falls back to 8 s polling.
+  A sticky task switcher stays under the topbar while scrolling the
+  conversation: a desktop dropdown with search plus a side drawer on mobile,
+  backed by `GET /api/tasks`.
 - **Declarative project modules**: repositories can add
   `.ele-a-be/panel.json` to declare status command, widgets (`cards`, `metrics`,
   `table`, `markdown`) and allowlisted actions (`params` select/text/number/
