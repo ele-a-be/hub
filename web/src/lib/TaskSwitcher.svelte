@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import Icon from './Icon.svelte';
-  import Sheet from './Sheet.svelte';
   import { formatDateTime } from './format';
   import { t } from './settings.svelte';
   import {
@@ -18,10 +17,9 @@
   let loading = $state(true);
   let error = $state('');
   let query = $state('');
-  let pickerOpen = $state(false);
-  let drawerOpen = $state(false);
-  let switcherEl = $state<HTMLDivElement | null>(null);
-  let desktopTrigger = $state<HTMLButtonElement | null>(null);
+  let open = $state(false);
+  let toggleButton = $state<HTMLButtonElement | null>(null);
+  let searchInput = $state<HTMLInputElement | null>(null);
   let alive = false;
 
   async function loadTasks() {
@@ -54,64 +52,31 @@
     );
   });
 
-  function closeOverlays() {
-    pickerOpen = false;
-    drawerOpen = false;
+  function closePanel() {
+    open = false;
     query = '';
   }
 
-  async function togglePicker() {
-    if (pickerOpen) {
-      pickerOpen = false;
-      query = '';
+  async function toggle() {
+    if (open) {
+      closePanel();
       return;
     }
-    query = '';
-    pickerOpen = true;
+    open = true;
     void loadTasks();
     await tick();
-    if (pickerOpen) document.getElementById('task-switcher-search-popover')?.focus();
-  }
-
-  async function openDrawer() {
-    query = '';
-    drawerOpen = true;
-    void loadTasks();
-    await tick();
-    if (drawerOpen) document.getElementById('task-switcher-search-drawer')?.focus();
+    if (open) searchInput?.focus();
   }
 
   $effect(() => {
-    if (!pickerOpen) return;
-    function onPointerDown(event: PointerEvent) {
-      const target = event.target as Node | null;
-      if (switcherEl && target && switcherEl.contains(target)) return;
-      pickerOpen = false;
-      query = '';
-    }
+    if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape') return;
-      pickerOpen = false;
-      query = '';
-      desktopTrigger?.focus();
+      closePanel();
+      toggleButton?.focus();
     }
-    document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  });
-
-  $effect(() => {
-    if (typeof window === 'undefined') return;
-    const media = window.matchMedia('(max-width: 980px)');
-    function onChange() {
-      if (media.matches) pickerOpen = false;
-      else drawerOpen = false;
-    }
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
+    return () => document.removeEventListener('keydown', onKeyDown);
   });
 
   onMount(() => {
@@ -126,22 +91,6 @@
     };
   });
 </script>
-
-{#snippet searchBox(id: string)}
-  <div class="task-switcher-search">
-    <Icon name="search" size={14} />
-    <input
-      id={id}
-      class="input task-switcher-input"
-      type="search"
-      bind:value={query}
-      placeholder={t('tasks.searchPlaceholder')}
-      aria-label={t('tasks.searchPlaceholder')}
-      autocomplete="off"
-      spellcheck="false"
-    />
-  </div>
-{/snippet}
 
 {#snippet taskList()}
   {#if loading && tasks.length === 0}
@@ -178,7 +127,7 @@
             href={`/tasks/${task.id}`}
             class={`task-switcher-item ${task.id === taskId ? 'active' : ''}`}
             aria-current={task.id === taskId ? 'page' : undefined}
-            onclick={closeOverlays}
+            onclick={closePanel}
           >
             <span class={`dot task-switcher-dot ${taskDotClass(task)}`}></span>
             <span class="task-switcher-item-main">
@@ -204,7 +153,7 @@
   {/if}
 {/snippet}
 
-<div class="task-switcher" bind:this={switcherEl} role="region" aria-label={t('tasks.switcherLabel')}>
+<div class="task-switcher" role="region" aria-label={t('tasks.switcherLabel')}>
   <div class="task-switcher-bar">
     <a class="task-switcher-back" href="/tasks" aria-label={t('tasks.backToList')} title={t('tasks.backToList')}>
       <Icon name="arrowLeft" size={15} />
@@ -220,60 +169,40 @@
     <div class="task-switcher-actions">
       <button
         type="button"
-        class="btn btn-secondary btn-sm task-switcher-trigger-desktop"
-        aria-haspopup="dialog"
-        aria-expanded={pickerOpen}
-        aria-controls="task-switcher-popover"
-        bind:this={desktopTrigger}
-        onclick={() => void togglePicker()}
+        class="btn btn-secondary btn-sm task-switcher-toggle"
+        aria-expanded={open}
+        aria-controls="task-switcher-panel"
+        bind:this={toggleButton}
+        onclick={() => void toggle()}
       >
         <Icon name="tasks" size={14} />
-        <span>{t('tasks.switchTask')}</span>
-        <Icon name="chevronDown" size={13} />
-      </button>
-      <button
-        type="button"
-        class="btn btn-secondary btn-sm task-switcher-trigger-mobile"
-        aria-haspopup="dialog"
-        aria-label={t('tasks.openList')}
-        onclick={() => void openDrawer()}
-      >
-        <Icon name="tasks" size={15} />
-        <span>{t('tasks.title')}</span>
+        <span class="desktop-only">{t('tasks.switchTask')}</span>
+        <span class="mobile-only">{t('tasks.title')}</span>
+        <span class={`task-switcher-chevron ${open ? 'open' : ''}`} aria-hidden="true">
+          <Icon name="chevronDown" size={13} />
+        </span>
       </button>
     </div>
   </div>
 
-  {#if pickerOpen}
-    <div
-      id="task-switcher-popover"
-      class="task-switcher-popover"
-      role="dialog"
-      aria-label={t('tasks.selectTask')}
-    >
-      {@render searchBox('task-switcher-search-popover')}
-      <div class="task-switcher-results">
+  {#if open}
+    <div id="task-switcher-panel" class="task-switcher-panel">
+      <div class="task-switcher-search">
+        <Icon name="search" size={14} />
+        <input
+          bind:this={searchInput}
+          class="input task-switcher-input"
+          type="search"
+          bind:value={query}
+          placeholder={t('tasks.searchPlaceholder')}
+          aria-label={t('tasks.searchPlaceholder')}
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+      <div class="task-switcher-results" role="region" aria-label={t('tasks.selectTask')}>
         {@render taskList()}
       </div>
     </div>
   {/if}
 </div>
-
-<Sheet
-  open={drawerOpen}
-  onclose={() => {
-    drawerOpen = false;
-    query = '';
-  }}
-  title={t('tasks.selectTask')}
-  description={t('tasks.selectTaskDesc')}
-  size="sm"
-  placement="side"
->
-  <div class="task-switcher-drawer">
-    {@render searchBox('task-switcher-search-drawer')}
-    <div class="task-switcher-results">
-      {@render taskList()}
-    </div>
-  </div>
-</Sheet>

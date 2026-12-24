@@ -106,24 +106,23 @@
     <h1 class="page-title">{t('tasks.title')}</h1>
     <p class="page-sub">{t('tasks.subtitle')}</p>
   </div>
-</div>
-
-<div class="worker-strip">
-  {#if workers.length === 0 && !loading}
-    <span>{t('tasks.noWorkers')}</span>
-  {:else}
-    <span>{t('tasks.workers')} · {onlineWorkers} {t('tasks.online')}</span>
-    {#each workers as worker (worker.id)}
-      <span class={`worker-chip ${worker.online ? '' : 'offline'}`}>
-        <span class={`dot ${worker.online ? 'ok' : ''}`}></span>
-        {worker.name || worker.id}
-        <span class="faint">{worker.kind}</span>
-      </span>
-    {/each}
-  {/if}
-  {#if lastUpdated}
-    <span class="faint topbar-updated">{t('context.updated', { time: lastUpdated })}</span>
-  {/if}
+  <div class="tasks-status">
+    {#if workers.length === 0 && !loading}
+      <span>{t('tasks.noWorkers')}</span>
+    {:else}
+      <span>{t('tasks.workers')} · {onlineWorkers} {t('tasks.online')}</span>
+      {#each workers as worker (worker.id)}
+        <span class={`worker-chip ${worker.online ? '' : 'offline'}`}>
+          <span class={`dot ${worker.online ? 'ok' : ''}`}></span>
+          {worker.name || worker.id}
+          <span class="faint">{worker.kind}</span>
+        </span>
+      {/each}
+    {/if}
+    {#if lastUpdated}
+      <span class="faint">{t('context.updated', { time: lastUpdated })}</span>
+    {/if}
+  </div>
 </div>
 
 {#if error}

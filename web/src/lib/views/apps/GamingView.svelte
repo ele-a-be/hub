@@ -286,11 +286,11 @@
 </script>
 
 <div class="section-stack">
-  <section class="surface" aria-labelledby="gaming-title">
+  <section class="surface" aria-labelledby="gaming-status">
     <div class="surface-header">
       <div class="surface-heading">
         <div class="header-meta">
-          <h2 id="gaming-title" class="surface-title">{t('gaming.title')}</h2>
+          <h2 id="gaming-status" class="surface-title">{t('gaming.statusResults')}</h2>
           {#if st?.host?.active?.length}
             <span class="badge badge-ok"><span class="dot ok"></span>{t('gaming.activeHosts', { hosts: st.host?.active.join(', ') })}</span>
           {/if}
@@ -314,28 +314,26 @@
       </div>
     </div>
 
-    {#if error}
-      <div class="surface-body">
-        <div class="inline-alert error" role="alert">
-          <Icon name="alert" size={15} />
-          <span>{error}</span>
-        </div>
-      </div>
-    {/if}
-    {#if actionError}
-      <div class="surface-body">
-        <div class="inline-alert error" role="alert">
-          <Icon name="alert" size={15} />
-          <span>{actionError}</span>
-        </div>
-      </div>
-    {/if}
-    {#if actionNotice}
-      <div class="surface-body">
-        <div class="inline-alert info" role="status">
-          <Icon name="check" size={15} />
-          <span>{actionNotice}</span>
-        </div>
+    {#if error || actionError || actionNotice}
+      <div class="surface-body stack-sm">
+        {#if error}
+          <div class="inline-alert error" role="alert">
+            <Icon name="alert" size={15} />
+            <span>{error}</span>
+          </div>
+        {/if}
+        {#if actionError}
+          <div class="inline-alert error" role="alert">
+            <Icon name="alert" size={15} />
+            <span>{actionError}</span>
+          </div>
+        {/if}
+        {#if actionNotice}
+          <div class="inline-alert info" role="status">
+            <Icon name="check" size={15} />
+            <span>{actionNotice}</span>
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -352,21 +350,19 @@
         </div>
       </div>
     {/if}
-  </section>
 
-  {#if loading && !data}
-    <div class="gaming-grid" aria-hidden="true">
-      <div class="skeleton skeleton-block"></div>
-      <div class="skeleton skeleton-block"></div>
-      <div class="skeleton skeleton-block"></div>
-      <div class="skeleton skeleton-block"></div>
-    </div>
-  {:else if st}
-    <div class="gaming-grid">
-      <section class="surface" aria-labelledby="gaming-host-pc">
-        <div class="surface-header">
+    {#if loading && !data}
+      <div class="surface-body stack-sm" aria-hidden="true">
+        <div class="skeleton skeleton-row"></div>
+        <div class="skeleton skeleton-row"></div>
+        <div class="skeleton skeleton-row"></div>
+        <div class="skeleton skeleton-row"></div>
+      </div>
+    {:else if st}
+      <section class="gaming-block" aria-labelledby="gaming-host-pc">
+        <div class="surface-subhead">
           <div class="surface-heading">
-            <h2 id="gaming-host-pc" class="surface-title">{t('gaming.hostPc')}</h2>
+            <h3 id="gaming-host-pc" class="section-title">{t('gaming.hostPc')}</h3>
             <p class="surface-desc">{st.host?.active?.length ? st.host?.active.join(' + ') : t('gaming.noHostActive')}</p>
           </div>
           <span class={`badge ${st.host?.ok ? 'badge-ok' : 'badge-danger'}`}>
@@ -431,10 +427,10 @@
         </div>
       </section>
 
-      <section class="surface" aria-labelledby="gaming-towerd">
-        <div class="surface-header">
+      <section class="gaming-block" aria-labelledby="gaming-towerd">
+        <div class="surface-subhead">
           <div class="surface-heading">
-            <h2 id="gaming-towerd" class="surface-title">{t('gaming.towerd')}</h2>
+            <h3 id="gaming-towerd" class="section-title">{t('gaming.towerd')}</h3>
             <p class="surface-desc">{st.towerd?.busy ? t('gaming.busy') : t('gaming.idle')} · {t('gaming.vmState', { state: st.towerd?.vm_state ?? '—' })}</p>
           </div>
           <span class={`badge ${st.towerd?.ok ? 'badge-ok' : 'badge-danger'}`}>
@@ -466,10 +462,10 @@
         </div>
       </section>
 
-      <section class="surface" aria-labelledby="gaming-tv">
-        <div class="surface-header">
+      <section class="gaming-block" aria-labelledby="gaming-tv">
+        <div class="surface-subhead">
           <div class="surface-heading">
-            <h2 id="gaming-tv" class="surface-title">{t('gaming.androidTv')}</h2>
+            <h3 id="gaming-tv" class="section-title">{t('gaming.androidTv')}</h3>
             <p class="surface-desc">{st.tv?.ok ? t('gaming.adbConnected') : t('gaming.adbOffline')}</p>
           </div>
           <span class={`badge badge-mono ${st.tv?.ok ? 'badge-ok' : 'badge-danger'}`}>{st.tv?.adb_target ?? '192.168.1.134:5555'}</span>
@@ -512,9 +508,11 @@
         </div>
       </section>
 
-      <section class="surface" aria-labelledby="gaming-results">
-        <div class="surface-header">
-          <h2 id="gaming-results" class="surface-title">{t('gaming.latestResults')}</h2>
+      <section class="gaming-block" aria-labelledby="gaming-results">
+        <div class="surface-subhead">
+          <div class="surface-heading">
+            <h3 id="gaming-results" class="section-title">{t('gaming.latestResults')}</h3>
+          </div>
         </div>
         <div class="surface-body">
           {#if st.results?.error}
@@ -565,14 +563,19 @@
           {/if}
         </div>
       </section>
-    </div>
+    {/if}
+  </section>
 
-    <div class="gaming-forms">
-      <section class="surface" aria-labelledby="gaming-quick">
-        <div class="surface-header">
-          <h2 id="gaming-quick" class="surface-title">{t('gaming.quickActions')}</h2>
+  {#if st}
+    <section class="surface" aria-labelledby="gaming-controls">
+      <div class="surface-header">
+        <div class="surface-heading">
+          <h2 id="gaming-controls" class="surface-title">{t('gaming.controls')}</h2>
         </div>
-        <div class="surface-body stack">
+      </div>
+      <div class="surface-body stack">
+        <div class="stack-sm">
+          <p class="side-kicker">{t('gaming.quickActions')}</p>
           <div class="chip-list">
             <button type="button" class="btn btn-secondary btn-sm" onclick={() => startJob('preflight')} disabled={!!data?.active_job}>
               {t('gaming.preflight')}
@@ -587,9 +590,10 @@
               {t('gaming.cleanup')}
             </button>
           </div>
+        </div>
 
-          <hr class="divider" />
-          <h3 class="side-kicker">{t('gaming.hosts')}</h3>
+        <div class="stack-sm">
+          <p class="side-kicker">{t('gaming.hosts')}</p>
           <div class="stack-sm">
             {#each ['vibepollo', 'rubylight'] as host}
               <div class="inline-row">
@@ -615,172 +619,171 @@
               </div>
             {/each}
           </div>
-          <div class="chip-list">
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm"
-              onclick={() => startJob('host_backup', { label: 'mobile' })}
-              disabled={!!data?.active_job}
-            >
-              {t('gaming.backupBoth')}
-            </button>
-            <button
-              type="button"
-              class="btn btn-warning btn-sm"
-              onclick={() => startJob('restore_hosts')}
-              disabled={!!data?.active_job}
-            >
-              {t('gaming.restoreHosts')}
-            </button>
-          </div>
         </div>
-      </section>
-
-      <section class="surface" aria-labelledby="gaming-pairing">
-        <div class="surface-header">
-          <h2 id="gaming-pairing" class="surface-title">{t('gaming.pairingTitle')}</h2>
-        </div>
-        <div class="surface-body stack">
-          <div class="form-grid">
-            <div class="field">
-              <label class="label" for="pair-host">{t('gaming.host')}</label>
-              <select id="pair-host" class="select" bind:value={pairHost}>
-                <option value="vibepollo">Vibepollo</option>
-                <option value="rubylight">Rubylight</option>
-              </select>
-            </div>
-            <div class="field">
-              <label class="label" for="pair-client">{t('gaming.client')}</label>
-              <select id="pair-client" class="select" bind:value={pairClient}>
-                <option value="moonlight">Moonlight</option>
-                <option value="artemis">Artemis</option>
-                <option value="nightjar">Nightjar</option>
-              </select>
-            </div>
-          </div>
+        <div class="chip-list">
           <button
             type="button"
-            class="btn btn-primary btn-block"
-            onclick={() => startJob('pair', { host: pairHost, client: pairClient })}
+            class="btn btn-secondary btn-sm"
+            onclick={() => startJob('host_backup', { label: 'mobile' })}
             disabled={!!data?.active_job}
           >
-            {t('gaming.pair')}
+            {t('gaming.backupBoth')}
           </button>
-          <p class="field-help">{t('gaming.pairingHint')}</p>
-
-          <hr class="divider" />
-          <h3 class="side-kicker">{t('gaming.singleStream')}</h3>
-          <div class="form-grid">
-            <div class="field">
-              <label class="label" for="stream-host">{t('gaming.host')}</label>
-              <select id="stream-host" class="select" bind:value={streamHost}>
-                <option value="vibepollo">Vibepollo</option>
-                <option value="rubylight">Rubylight</option>
-              </select>
-            </div>
-            <div class="field">
-              <label class="label" for="stream-client">{t('gaming.client')}</label>
-              <select id="stream-client" class="select" bind:value={streamClient}>
-                <option value="moonlight">Moonlight</option>
-                <option value="artemis">Artemis</option>
-                <option value="nightjar">Nightjar</option>
-              </select>
-            </div>
-            <div class="field">
-              <label class="label" for="stream-rep">{t('gaming.reps')}</label>
-              <input id="stream-rep" type="number" min="0" max="20" class="input" bind:value={streamRep} />
-            </div>
-            <div class="field">
-              <label class="label" for="stream-duration">{t('gaming.duration')}</label>
-              <input id="stream-duration" type="number" min="5" max="600" class="input" bind:value={streamDuration} />
-            </div>
-            <div class="field">
-              <label class="label" for="stream-warmup">{t('gaming.warmup')}</label>
-              <input id="stream-warmup" type="number" min="0" max="120" class="input" bind:value={streamWarmup} />
-            </div>
-            <div class="field">
-              <label class="label" for="stream-presentmon">{t('gaming.presentmon')}</label>
-              <input id="stream-presentmon" type="number" min="3" max="600" class="input" bind:value={streamPresentmon} />
-            </div>
-          </div>
-          <label class="checkbox-row">
-            <input type="checkbox" bind:checked={streamKeepBusy} />
-            {t('gaming.keepBusy')}
-          </label>
-          <button type="button" class="btn btn-secondary btn-block" onclick={runStream} disabled={!!data?.active_job}>
-            {t('gaming.runStream')}
+          <button
+            type="button"
+            class="btn btn-warning btn-sm"
+            onclick={() => startJob('restore_hosts')}
+            disabled={!!data?.active_job}
+          >
+            {t('gaming.restoreHosts')}
           </button>
         </div>
-      </section>
-    </div>
 
-    <section class="surface" aria-labelledby="gaming-matrix">
-      <div class="surface-header">
-        <div class="surface-heading">
-          <h2 id="gaming-matrix" class="surface-title">{t('gaming.matrix')}</h2>
-          <p class="surface-desc">{t('gaming.matrixHint')}</p>
+        <div class="control-folds">
+          <details class="control-fold">
+            <summary class="control-fold-summary">{t('gaming.pairingTitle')}</summary>
+            <div class="control-fold-body stack">
+              <div class="form-grid">
+                <div class="field">
+                  <label class="label" for="pair-host">{t('gaming.host')}</label>
+                  <select id="pair-host" class="select" bind:value={pairHost}>
+                    <option value="vibepollo">Vibepollo</option>
+                    <option value="rubylight">Rubylight</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="label" for="pair-client">{t('gaming.client')}</label>
+                  <select id="pair-client" class="select" bind:value={pairClient}>
+                    <option value="moonlight">Moonlight</option>
+                    <option value="artemis">Artemis</option>
+                    <option value="nightjar">Nightjar</option>
+                  </select>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                onclick={() => startJob('pair', { host: pairHost, client: pairClient })}
+                disabled={!!data?.active_job}
+              >
+                {t('gaming.pair')}
+              </button>
+              <p class="field-help">{t('gaming.pairingHint')}</p>
+            </div>
+          </details>
+
+          <details class="control-fold">
+            <summary class="control-fold-summary">{t('gaming.singleStream')}</summary>
+            <div class="control-fold-body stack">
+              <div class="form-grid">
+                <div class="field">
+                  <label class="label" for="stream-host">{t('gaming.host')}</label>
+                  <select id="stream-host" class="select" bind:value={streamHost}>
+                    <option value="vibepollo">Vibepollo</option>
+                    <option value="rubylight">Rubylight</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="label" for="stream-client">{t('gaming.client')}</label>
+                  <select id="stream-client" class="select" bind:value={streamClient}>
+                    <option value="moonlight">Moonlight</option>
+                    <option value="artemis">Artemis</option>
+                    <option value="nightjar">Nightjar</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="label" for="stream-rep">{t('gaming.reps')}</label>
+                  <input id="stream-rep" type="number" min="0" max="20" class="input" bind:value={streamRep} />
+                </div>
+                <div class="field">
+                  <label class="label" for="stream-duration">{t('gaming.duration')}</label>
+                  <input id="stream-duration" type="number" min="5" max="600" class="input" bind:value={streamDuration} />
+                </div>
+                <div class="field">
+                  <label class="label" for="stream-warmup">{t('gaming.warmup')}</label>
+                  <input id="stream-warmup" type="number" min="0" max="120" class="input" bind:value={streamWarmup} />
+                </div>
+                <div class="field">
+                  <label class="label" for="stream-presentmon">{t('gaming.presentmon')}</label>
+                  <input id="stream-presentmon" type="number" min="3" max="600" class="input" bind:value={streamPresentmon} />
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input type="checkbox" bind:checked={streamKeepBusy} />
+                {t('gaming.keepBusy')}
+              </label>
+              <button type="button" class="btn btn-secondary btn-block" onclick={runStream} disabled={!!data?.active_job}>
+                {t('gaming.runStream')}
+              </button>
+            </div>
+          </details>
+
+          <details class="control-fold">
+            <summary class="control-fold-summary">{t('gaming.matrix')}</summary>
+            <div class="control-fold-body stack">
+              <p class="field-help">{t('gaming.matrixHint')}</p>
+              <div class="matrix-form-grid">
+                <div class="field">
+                  <span class="label">{t('gaming.hostsLabel')}</span>
+                  <div class="chip-list">
+                    {#each ['vibepollo', 'rubylight'] as host}
+                      <label class="chip" style="cursor:pointer;">
+                        <input type="checkbox" checked={matrixHosts.includes(host)} onchange={() => (matrixHosts = toggleList(matrixHosts, host))} />
+                        {host}
+                      </label>
+                    {/each}
+                  </div>
+                </div>
+                <div class="field">
+                  <span class="label">{t('gaming.clientsLabel')}</span>
+                  <div class="chip-list">
+                    {#each ['moonlight', 'artemis', 'nightjar'] as client}
+                      <label class="chip" style="cursor:pointer;">
+                        <input type="checkbox" checked={matrixClients.includes(client)} onchange={() => (matrixClients = toggleList(matrixClients, client))} />
+                        {client}
+                      </label>
+                    {/each}
+                  </div>
+                </div>
+                <div class="form-grid">
+                  <div class="field">
+                    <label class="label" for="matrix-reps">{t('gaming.matrixReps')}</label>
+                    <input id="matrix-reps" type="number" min="1" max="5" class="input" bind:value={matrixReps} />
+                  </div>
+                  <div class="field">
+                    <label class="label" for="matrix-duration">{t('gaming.duration')}</label>
+                    <input id="matrix-duration" type="number" min="5" max="600" class="input" bind:value={matrixDuration} />
+                  </div>
+                  <div class="field">
+                    <label class="label" for="matrix-warmup">{t('gaming.warmup')}</label>
+                    <input id="matrix-warmup" type="number" min="0" max="120" class="input" bind:value={matrixWarmup} />
+                  </div>
+                  <div class="field">
+                    <label class="label" for="matrix-presentmon">{t('gaming.presentmon')}</label>
+                    <input id="matrix-presentmon" type="number" min="3" max="600" class="input" bind:value={matrixPresentmon} />
+                  </div>
+                </div>
+                <div class="stack">
+                  <label class="checkbox-row">
+                    <input type="checkbox" bind:checked={matrixStopOnError} />
+                    {t('gaming.stopOnError')}
+                  </label>
+                  <button type="button" class="btn btn-primary btn-block" onclick={runMatrix} disabled={!!data?.active_job}>
+                    {t('gaming.startMatrix')}
+                  </button>
+                </div>
+              </div>
+              <p class="matrix-note">
+                {t('gaming.matrixSummary', {
+                  hosts: matrixHosts.length,
+                  clients: matrixClients.length,
+                  reps: matrixReps,
+                  cells: matrixHosts.length * matrixClients.length * Number(matrixReps),
+                })}
+              </p>
+            </div>
+          </details>
         </div>
-      </div>
-      <div class="surface-body">
-        <div class="matrix-form-grid">
-          <div class="field">
-            <span class="label">{t('gaming.hostsLabel')}</span>
-            <div class="chip-list">
-              {#each ['vibepollo', 'rubylight'] as host}
-                <label class="chip" style="cursor:pointer;">
-                  <input type="checkbox" checked={matrixHosts.includes(host)} onchange={() => (matrixHosts = toggleList(matrixHosts, host))} />
-                  {host}
-                </label>
-              {/each}
-            </div>
-          </div>
-          <div class="field">
-            <span class="label">{t('gaming.clientsLabel')}</span>
-            <div class="chip-list">
-              {#each ['moonlight', 'artemis', 'nightjar'] as client}
-                <label class="chip" style="cursor:pointer;">
-                  <input type="checkbox" checked={matrixClients.includes(client)} onchange={() => (matrixClients = toggleList(matrixClients, client))} />
-                  {client}
-                </label>
-              {/each}
-            </div>
-          </div>
-          <div class="form-grid">
-            <div class="field">
-              <label class="label" for="matrix-reps">{t('gaming.matrixReps')}</label>
-              <input id="matrix-reps" type="number" min="1" max="5" class="input" bind:value={matrixReps} />
-            </div>
-            <div class="field">
-              <label class="label" for="matrix-duration">{t('gaming.duration')}</label>
-              <input id="matrix-duration" type="number" min="5" max="600" class="input" bind:value={matrixDuration} />
-            </div>
-            <div class="field">
-              <label class="label" for="matrix-warmup">{t('gaming.warmup')}</label>
-              <input id="matrix-warmup" type="number" min="0" max="120" class="input" bind:value={matrixWarmup} />
-            </div>
-            <div class="field">
-              <label class="label" for="matrix-presentmon">{t('gaming.presentmon')}</label>
-              <input id="matrix-presentmon" type="number" min="3" max="600" class="input" bind:value={matrixPresentmon} />
-            </div>
-          </div>
-          <div class="stack">
-            <label class="checkbox-row">
-              <input type="checkbox" bind:checked={matrixStopOnError} />
-              {t('gaming.stopOnError')}
-            </label>
-            <button type="button" class="btn btn-primary btn-block" onclick={runMatrix} disabled={!!data?.active_job}>
-              {t('gaming.startMatrix')}
-            </button>
-          </div>
-        </div>
-        <p class="matrix-note">
-          {t('gaming.matrixSummary', {
-            hosts: matrixHosts.length,
-            clients: matrixClients.length,
-            reps: matrixReps,
-            cells: matrixHosts.length * matrixClients.length * Number(matrixReps),
-          })}
-        </p>
       </div>
     </section>
 

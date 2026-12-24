@@ -6,29 +6,38 @@ OpenCode Go usage, previews, agents and the knowledge base.
 
 ## Current slice (v0.19.0)
 
-- **Sober app shell UI**: the Svelte 5 frontend now runs inside a persistent
+- **Sober app shell UI**: the Svelte 5 frontend runs inside a persistent
   sidebar with a contextual topbar and client-side History API router (`/`,
-  `/tasks`, `/tasks/<id>`, `/apps`, `/apps/deployments`, `/apps/github`,
-  `/apps/gaming`, `/knowledge`). GitHub/Stripe-inspired lists and detail views
-  replace the stacked panels; Gaming and Deployments live under Apps, and
-  settings (language, density, motion, accent, notifications, passkeys and
-  sign-out) open in a side/bottom sheet. The old `/preview.html` gallery and
-  HUD fonts were removed. Self-hosted Inter + JetBrains Mono, six languages
-  (`en`, `es`, `fr`, `de`, `pt`, `it`), per-device preferences in `hub-ui-v1`,
-  keyboard command palette (`Cmd/Ctrl+K` or `/`), and 44 px touch targets.
+  `/tasks`, `/tasks/<id>`, `/apps`, `/apps/github`, `/apps/gaming`,
+  `/knowledge`). GitHub/Stripe-inspired lists and detail views replace the
+  stacked panels: **Overview** has 2 surfaces (status + usage, recent tasks),
+  **Apps** has 3 tabs (Apps merging production apps with previews and system
+  deployments, GitHub, Gaming lab), and the old `/apps/deployments` URL
+  redirects to `/apps`. **Gaming** groups status + results, controls (pairing,
+  single stream and matrix forms folded by default) and job history; GitHub is
+  one surface. Only two sheets stay as modals (**New task** and **Settings**),
+  and Settings has 2 sections (Appearance; Alerts & access including sign-out)
+  opened from the single sidebar account button or the mobile topbar gear.
+  There is no command palette or global key shortcut; the old `/preview.html`
+  gallery and HUD fonts were removed. Self-hosted Inter + JetBrains Mono, six
+  languages (`en`, `es`, `fr`, `de`, `pt`, `it`), per-device preferences in
+  `hub-ui-v1`, and 44 px touch targets.
 - **Task cockpit, bubbles and WebSocket**: every task now has its own URL
   `/tasks/<id>` and appears as a clickable chat-style bubble in the task list.
   The cockpit shows live status, conversation transcript, a follow-up message
   composer (reopens the same OpenCode session and workspace without re-running
   auto-merge unless explicitly requested), pending forms/permissions, PR/preview
-  links, cancel/retry, and project module widgets/actions. `POST
+  links, cancel/retry, and project module widgets/actions (module links sit in
+  the header and recent jobs fold into a disclosure). `POST
   /api/tasks/{id}/messages` and `POST /api/tasks/{id}/retry` back the new
   actions; task completion notifications point to `/tasks/<id>`. `GET /api/ws`
   is an authenticated WebSocket that pushes `task.updated` and `module.job`
   events; the cockpit reconnects automatically and falls back to 8 s polling.
   A sticky task switcher stays under the topbar while scrolling the
-  conversation: a desktop dropdown with search plus a side drawer on mobile,
-  backed by `GET /api/tasks`.
+  conversation: its toggle expands an inline searchable task panel (no
+  popover or drawer overlay), backed by `GET /api/tasks`. The cockpit rail
+  keeps one summary card (answer, review, links, plan CTA) plus foldable
+  details.
 - **Declarative project modules**: repositories can add
   `.ele-a-be/panel.json` to declare status command, widgets (`cards`, `metrics`,
   `table`, `markdown`) and allowlisted actions (`params` select/text/number/
@@ -147,7 +156,8 @@ OpenCode Go usage, previews, agents and the knowledge base.
 - **Apps registry panel + deploy notifications**: `GET /api/apps` returns one
   summary per production app (repo/name, URL, status, health, current
   SHA/ref/image, last 10 revisions, rollback target, preview count, ports and
-  timestamps), rendered as an **Apps** panel above deployments. Production
+  timestamps), rendered on the **Apps** tab together with previews and folded
+  system deployments. Production
   deploys also send Web Push + Resend email notifications on success
   (`Deployed: <host>`) and failure (`Deploy failed: <host>`, including
   rollback/previous-version state) using the shared alert channel.
@@ -201,8 +211,9 @@ OpenCode Go usage, previews, agents and the knowledge base.
   `HUB_PROXY_ADDR` dispatches by Host, enforces per-preview basic auth, and
   Caddy terminates TLS with on-demand certificates (`/internal/caddy/ask`
   allows known running hosts). Admin API: `GET /api/deployments`,
-  `DELETE /api/deployments/{id}`; UI: **Previews & deployments** panel with
-  open/delete, status, credentials and errors.
+  `DELETE /api/deployments/{id}`; UI: the **Deployments** section under the
+  Apps tab with preview open/delete, credentials, errors and folded system
+  deployment rollbacks.
 - **Knowledge base (OKF v0.3)**: reads the bundle at `HUB_KNOWLEDGE_DIR`
   (default `/var/lib/knowledge`, synced from the private `ele-a-be/knowledge`
   repo), indexes concepts in memory, exposes `GET /api/kb/search` (weighted

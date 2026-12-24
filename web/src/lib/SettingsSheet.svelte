@@ -233,7 +233,7 @@
   }
 </script>
 
-<Sheet {open} {onclose} title={t('nav.system')} description={t('system.subtitle')} size="lg">
+<Sheet {open} {onclose} title={t('nav.settings')} description={t('system.subtitle')} size="lg">
   <section class="settings-section" aria-labelledby="settings-appearance">
     <h3 id="settings-appearance" class="settings-heading">
       <Icon name="monitor" size={15} />
@@ -312,53 +312,49 @@
           <strong>{t('settings.accent')}</strong>
           <span>{t('settings.accentHint')}</span>
         </div>
-        <div class="accent-swatches" role="group" aria-label={t('settings.accent')}>
-          {#each ACCENT_PRESETS as preset}
-            <button
-              type="button"
-              class={`swatch ${settings.accent === preset.hex ? 'active' : ''}`}
-              style={`--swatch:${preset.hex}`}
-              aria-label={`${t(`accent.${preset.id}`)} ${preset.hex}`}
-              aria-pressed={settings.accent === preset.hex}
-              title={t(`accent.${preset.id}`)}
-              onclick={() => choosePreset(preset.hex)}
-            ></button>
-          {/each}
-          <label class="custom-color">
+        <div class="settings-control accent-control">
+          <div class="accent-swatches" role="group" aria-label={t('settings.accent')}>
+            {#each ACCENT_PRESETS as preset}
+              <button
+                type="button"
+                class={`swatch ${settings.accent === preset.hex ? 'active' : ''}`}
+                style={`--swatch:${preset.hex}`}
+                aria-label={`${t(`accent.${preset.id}`)} ${preset.hex}`}
+                aria-pressed={settings.accent === preset.hex}
+                title={t(`accent.${preset.id}`)}
+                onclick={() => choosePreset(preset.hex)}
+              ></button>
+            {/each}
+            <label class="custom-color">
+              <input
+                type="color"
+                value={settings.accent}
+                aria-label={t('accent.custom')}
+                oninput={onColorInput}
+              />
+              <span>{t('accent.custom')}</span>
+            </label>
             <input
-              type="color"
-              value={settings.accent}
-              aria-label={t('accent.custom')}
-              oninput={onColorInput}
+              class="input hex-input"
+              value={hexDraft}
+              maxlength="7"
+              spellcheck="false"
+              placeholder="#635bff"
+              aria-label={t('settings.customHex')}
+              aria-invalid={hexError ? 'true' : undefined}
+              oninput={(event) => {
+                hexDraft = (event.currentTarget as HTMLInputElement).value;
+                hexError = '';
+              }}
+              onblur={commitHex}
+              onkeydown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commitHex();
+                }
+              }}
             />
-            <span>{t('accent.custom')}</span>
-          </label>
-        </div>
-      </div>
-      <div class="settings-row">
-        <div class="settings-row-copy">
-          <span>{t('settings.customHex')}</span>
-        </div>
-        <div class="settings-control">
-          <input
-            class="input hex-input"
-            value={hexDraft}
-            maxlength="7"
-            spellcheck="false"
-            aria-label={t('settings.customHex')}
-            aria-invalid={hexError ? 'true' : undefined}
-            oninput={(event) => {
-              hexDraft = (event.currentTarget as HTMLInputElement).value;
-              hexError = '';
-            }}
-            onblur={commitHex}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                commitHex();
-              }
-            }}
-          />
+          </div>
           {#if hexError}<p class="form-error" role="alert">{hexError}</p>{/if}
         </div>
       </div>
@@ -369,10 +365,10 @@
     </p>
   </section>
 
-  <section class="settings-section" aria-labelledby="settings-notifications">
-    <h3 id="settings-notifications" class="settings-heading">
+  <section class="settings-section" aria-labelledby="settings-alerts-access">
+    <h3 id="settings-alerts-access" class="settings-heading">
       <Icon name="bell" size={15} />
-      {t('system.notifications')}
+      {t('system.alertsAccess')}
     </h3>
 
     <div class="settings-block">
@@ -429,16 +425,7 @@
         <div class="inline-alert info" role="status">{pushTestMessage}</div>
       {/if}
       <p class="settings-note">{t('settings.pushCount', { n: pushCount })}</p>
-    </div>
-  </section>
 
-  <section class="settings-section" aria-labelledby="settings-access">
-    <h3 id="settings-access" class="settings-heading">
-      <Icon name="shield" size={15} />
-      {t('settings.security')}
-    </h3>
-
-    <div class="settings-block">
       <div class="settings-row">
         <div class="settings-row-copy">
           <strong>{t('system.passkeys')}</strong>
@@ -464,15 +451,7 @@
           <p>{t('settings.pairingExpires', { time: pairExpires })}</p>
         </div>
       {/if}
-    </div>
-  </section>
 
-  <section class="settings-section" aria-labelledby="settings-session">
-    <h3 id="settings-session" class="settings-heading">
-      <Icon name="lock" size={15} />
-      {t('settings.session')}
-    </h3>
-    <div class="settings-block">
       <div class="settings-row">
         <div class="settings-row-copy">
           <strong>{t('settings.signedInAs', { name: auth.user.display_name || auth.user.name })}</strong>

@@ -509,24 +509,15 @@
             {taskStatusLabel(task)}
           </span>
           {#if task.follow_up}<span class="badge">{t('task.followUp')}</span>{/if}
-        <span class="badge badge-mono">{task.agent}</span>
           {#if task.repo}
             <span class="badge badge-mono">{task.repo}{task.branch ? ` @ ${task.branch}` : ''}</span>
           {/if}
-          {#if task.worker_id}<span class="badge">{t('module.worker', { id: task.worker_id })}</span>{/if}
           <span class={`badge ${wsConnected ? 'badge-ok' : ''}`}>
             <span class={`dot ${wsConnected ? 'ok' : 'warn'}`}></span>
             {wsConnected ? t('task.live') : t('task.polling')}
           </span>
         </div>
         <h1 class="task-title">{task.title || task.id}</h1>
-        <div class="task-meta">
-          <span class="mono">{task.id}</span>
-          <span class="mono">{task.model} · max</span>
-          <span>{t('task.created', { time: formatDateTime(task.created_at) })}</span>
-          {#if task.started_at}<span>{t('task.started', { time: formatDateTime(task.started_at) })}</span>{/if}
-          {#if task.finished_at}<span>{t('task.finished', { time: formatDateTime(task.finished_at) })}</span>{/if}
-        </div>
       </div>
 
       <div class="task-actions">
@@ -800,15 +791,48 @@
       </div>
 
       <aside class="task-rail" aria-label={t('cockpit.session')}>
-        {#if task.summary}
-          <section class="surface">
+        {#if task.summary || task.review_summary || task.pr_url || task.preview_url || task.production_url}
+          <section class="surface" aria-labelledby="task-summary-title">
             <div class="surface-header">
-              <h2 class="surface-title">{task.agent === 'plan' ? t('task.planSummary') : t('task.latestAnswer')}</h2>
+              <h2 id="task-summary-title" class="surface-title">{t('task.summary')}</h2>
             </div>
-            <div class="surface-body">
-              <p class="summary-text">{task.summary}</p>
+            <div class="surface-body stack">
+              {#if task.summary}
+                <p class="summary-text">{task.summary}</p>
+              {/if}
+              {#if task.review_summary}
+                <div class="summary-block">
+                  <p class="side-kicker">{t('task.reviewSummary')}</p>
+                  <p class="summary-text top-gap">{task.review_summary}</p>
+                </div>
+              {/if}
+              {#if task.pr_url || task.preview_url || task.production_url}
+                <div class="summary-block">
+                  <p class="side-kicker">{t('task.links')}</p>
+                  <div class="artifact-links top-gap">
+                    {#if task.pr_url}
+                      <a class="btn btn-secondary btn-sm" href={task.pr_url} target="_blank" rel="noreferrer">
+                        PR #{task.pr_number ?? ''}
+                        <Icon name="external" size={13} />
+                      </a>
+                    {/if}
+                    {#if task.preview_url}
+                      <a class="btn btn-secondary btn-sm" href={task.preview_url} target="_blank" rel="noreferrer">
+                        {t('deploy.preview')}
+                        <Icon name="external" size={13} />
+                      </a>
+                    {/if}
+                    {#if task.production_url}
+                      <a class="btn btn-secondary btn-sm" href={task.production_url} target="_blank" rel="noreferrer">
+                        {t('deploy.production')}
+                        <Icon name="external" size={13} />
+                      </a>
+                    {/if}
+                  </div>
+                </div>
+              {/if}
             </div>
-            {#if task.agent === 'plan' && task.status === 'completed'}
+            {#if task.agent === 'plan' && task.status === 'completed' && task.summary}
               <div class="surface-foot">
                 {#if task.proposed_app}
                   <button
@@ -836,60 +860,30 @@
           </section>
         {/if}
 
-        {#if task.review_summary}
-          <section class="surface">
-            <div class="surface-header">
-              <h2 class="surface-title">{t('task.reviewSummary')}</h2>
-            </div>
-            <div class="surface-body">
-              <p class="summary-text">{task.review_summary}</p>
-            </div>
-          </section>
-        {/if}
-
-        {#if task.pr_url || task.preview_url || task.production_url}
-          <section class="surface">
-            <div class="surface-header">
-              <h2 class="surface-title">{t('task.links')}</h2>
-            </div>
-            <div class="surface-body artifact-links">
-              {#if task.pr_url}
-                <a class="btn btn-secondary btn-sm" href={task.pr_url} target="_blank" rel="noreferrer">
-                  PR #{task.pr_number ?? ''}
-                  <Icon name="external" size={13} />
-                </a>
-              {/if}
-              {#if task.preview_url}
-                <a class="btn btn-secondary btn-sm" href={task.preview_url} target="_blank" rel="noreferrer">
-                  {t('deploy.preview')}
-                  <Icon name="external" size={13} />
-                </a>
-              {/if}
-              {#if task.production_url}
-                <a class="btn btn-secondary btn-sm" href={task.production_url} target="_blank" rel="noreferrer">
-                  {t('deploy.production')}
-                  <Icon name="external" size={13} />
-                </a>
-              {/if}
-            </div>
-          </section>
-        {/if}
-
-        <section class="surface">
-          <div class="surface-header">
-            <h2 class="surface-title">{t('task.details')}</h2>
-          </div>
-          <div class="surface-body">
+        <details class="surface surface-fold">
+          <summary class="surface-fold-summary">
+            <span class="surface-fold-title">
+              <Icon name="layers" size={15} />
+              <strong>{t('task.details')}</strong>
+            </span>
+            <span class="surface-meta mono">{task.id}</span>
+          </summary>
+          <div class="surface-fold-body">
             <dl class="kv-list">
-              <div class="kv-row"><dt>{t('tasks.repo')}</dt><dd class="mono">{task.repo || 'generic'}</dd></div>
-              {#if task.branch}<div class="kv-row"><dt>{t('cockpit.branch')}</dt><dd class="mono">{task.branch}</dd></div>{/if}
-              <div class="kv-row"><dt>{t('cockpit.worker')}</dt><dd>{task.worker_id || task.worker_class || t('tasks.auto')}</dd></div>
               <div class="kv-row"><dt>{t('cockpit.model')}</dt><dd class="mono">{task.model}</dd></div>
               <div class="kv-row"><dt>{t('task.agent')}</dt><dd>{task.agent}</dd></div>
+              <div class="kv-row"><dt>{t('cockpit.worker')}</dt><dd>{task.worker_id || task.worker_class || t('tasks.auto')}</dd></div>
+              <div class="kv-row"><dt>{t('tasks.repo')}</dt><dd class="mono">{task.repo || 'generic'}</dd></div>
+              {#if task.branch}<div class="kv-row"><dt>{t('cockpit.branch')}</dt><dd class="mono">{task.branch}</dd></div>{/if}
               <div class="kv-row"><dt>{t('task.workspace')}</dt><dd class="mono">{task.directory}</dd></div>
             </dl>
+            <p class="task-meta">
+              <span>{t('task.created', { time: formatDateTime(task.created_at) })}</span>
+              {#if task.started_at}<span>{t('task.started', { time: formatDateTime(task.started_at) })}</span>{/if}
+              {#if task.finished_at}<span>{t('task.finished', { time: formatDateTime(task.finished_at) })}</span>{/if}
+            </p>
           </div>
-        </section>
+        </details>
       </aside>
     </div>
   {/if}

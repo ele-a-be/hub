@@ -1,5 +1,5 @@
 export type PrimaryView = 'overview' | 'tasks' | 'apps' | 'knowledge';
-export type AppsTab = 'apps' | 'deployments' | 'github' | 'gaming';
+export type AppsTab = 'apps' | 'github' | 'gaming';
 
 export type Route = {
   view: PrimaryView;
@@ -7,6 +7,11 @@ export type Route = {
   appsTab: AppsTab;
   search: string;
 };
+
+function canonicalPath(pathname: string): string {
+  if (/^\/apps\/deployments\/?$/.test(pathname)) return '/apps';
+  return pathname;
+}
 
 function parseRoute(pathname: string, search: string): Route {
   const route: Route = { view: 'overview', taskId: '', appsTab: 'apps', search: search || '' };
@@ -25,7 +30,12 @@ function parseRoute(pathname: string, search: string): Route {
     route.appsTab = 'apps';
     return route;
   }
-  const appsMatch = pathname.match(/^\/apps\/(apps|deployments|github|gaming)\/?$/);
+  if (/^\/apps\/deployments\/?$/.test(pathname)) {
+    route.view = 'apps';
+    route.appsTab = 'apps';
+    return route;
+  }
+  const appsMatch = pathname.match(/^\/apps\/(github|gaming)\/?$/);
   if (appsMatch) {
     route.view = 'apps';
     route.appsTab = appsMatch[1] as AppsTab;
@@ -62,6 +72,7 @@ export function navigate(href: string, options: { replace?: boolean } = {}) {
     window.location.href = href;
     return;
   }
+  url.pathname = canonicalPath(url.pathname);
   const next = `${url.pathname}${url.search}${url.hash}`;
   const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   if (next === current) {
@@ -84,6 +95,11 @@ export function replaceUrl(pathname: string, params?: URLSearchParams) {
 
 export function initRouter() {
   if (typeof window === 'undefined') return () => {};
+  const canonical = canonicalPath(window.location.pathname);
+  if (canonical !== window.location.pathname) {
+    window.history.replaceState({}, '', `${canonical}${window.location.search}${window.location.hash}`);
+  }
+  sync();
   const onPop = () => sync();
   window.addEventListener('popstate', onPop);
   const onClick = (event: MouseEvent) => {

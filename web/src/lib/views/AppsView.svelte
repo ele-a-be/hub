@@ -1,6 +1,5 @@
 <script lang="ts">
   import AppsList from './apps/AppsList.svelte';
-  import DeploymentsView from './apps/DeploymentsView.svelte';
   import GitHubView from './apps/GitHubView.svelte';
   import GamingView from './apps/GamingView.svelte';
   import Icon from '../Icon.svelte';
@@ -11,7 +10,6 @@
 
   const tabs = [
     { id: 'apps' as const, href: '/apps', label: 'apps.title' as const, icon: 'apps' },
-    { id: 'deployments' as const, href: '/apps/deployments', label: 'apps.tab.deployments' as const, icon: 'layers' },
     { id: 'github' as const, href: '/apps/github', label: 'apps.tab.github' as const, icon: 'terminal' },
     { id: 'gaming' as const, href: '/apps/gaming', label: 'gaming.title' as const, icon: 'gamepad' },
   ] as const;
@@ -35,8 +33,6 @@
 
 {#if tab === 'apps'}
   <AppsList />
-{:else if tab === 'deployments'}
-  <DeploymentsView />
 {:else if tab === 'github'}
   <GitHubView />
 {:else}

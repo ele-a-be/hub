@@ -4,7 +4,6 @@
   import Icon from './lib/Icon.svelte';
   import NewTaskSheet from './lib/NewTaskSheet.svelte';
   import SettingsSheet from './lib/SettingsSheet.svelte';
-  import CommandPalette from './lib/CommandPalette.svelte';
   import OverviewView from './lib/views/OverviewView.svelte';
   import TasksView from './lib/views/TasksView.svelte';
   import TaskCockpit from './lib/TaskCockpit.svelte';
@@ -49,10 +48,8 @@
   let usageError = $state<string | null>(null);
   let lastUpdated = $state('');
   let pushCount = $state(0);
-  let logoutBusy = $state(false);
   let newTaskOpen = $state(false);
   let settingsOpen = $state(false);
-  let paletteOpen = $state(false);
 
   const navItems = [
     { view: 'overview' as const, href: '/', icon: 'overview', key: 'nav.overview' as const },
@@ -63,7 +60,6 @@
 
   const appsTabKeys = {
     apps: 'apps.title',
-    deployments: 'apps.tab.deployments',
     github: 'apps.tab.github',
     gaming: 'gaming.title',
   } as const;
@@ -71,7 +67,7 @@
   let routeLabel = $derived.by(() => {
     const route = router.route;
     if (route.view === 'overview') return t('nav.overview');
-    if (route.view === 'tasks') return route.taskId ? t('nav.tasks') : t('nav.tasks');
+    if (route.view === 'tasks') return t('nav.tasks');
     if (route.view === 'apps') return t(appsTabKeys[route.appsTab]);
     return t('nav.knowledge');
   });
@@ -173,39 +169,10 @@
   }
 
   async function logout() {
-    logoutBusy = true;
-    try {
-      await fetch('/api/auth/logout', { method: 'POST' });
-      settingsOpen = false;
-      paletteOpen = false;
-      newTaskOpen = false;
-      await loadAuth();
-    } finally {
-      logoutBusy = false;
-    }
-  }
-
-  function handleKeydown(event: KeyboardEvent) {
-    if (!auth?.authenticated) return;
-    const target = event.target as HTMLElement | null;
-    const typing =
-      target &&
-      (target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.tagName === 'SELECT' ||
-        target.isContentEditable);
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-      event.preventDefault();
-      if (paletteOpen) paletteOpen = false;
-      else if (!settingsOpen && !newTaskOpen) paletteOpen = true;
-      return;
-    }
-    if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      if (!paletteOpen && !settingsOpen && !newTaskOpen) {
-        event.preventDefault();
-        paletteOpen = true;
-      }
-    }
+    await fetch('/api/auth/logout', { method: 'POST' });
+    settingsOpen = false;
+    newTaskOpen = false;
+    await loadAuth();
   }
 
   $effect(() => {
@@ -225,12 +192,10 @@
     const onVisibility = () => {
       if (!document.hidden && auth?.authenticated) void refreshData();
     };
-    window.addEventListener('keydown', handleKeydown);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       stopRouter();
       clearInterval(timer);
-      window.removeEventListener('keydown', handleKeydown);
       document.removeEventListener('visibilitychange', onVisibility);
       if (retryTimer !== null) clearTimeout(retryTimer);
     };
@@ -298,27 +263,20 @@
           <span class={`dot ${servicesDown > 0 ? 'warn' : 'ok'}`}></span>
           <span>{statusLabel}</span>
         </div>
-        <button type="button" class="nav-item" onclick={() => (settingsOpen = true)}>
-          <Icon name="settings" size={17} />
-          <span>{t('nav.system')}</span>
-        </button>
-        <div class="side-user">
+        <button
+          type="button"
+          class="side-user side-user-trigger"
+          aria-label={t('a11y.openSettings')}
+          aria-haspopup="dialog"
+          onclick={() => (settingsOpen = true)}
+        >
           <span class="avatar" aria-hidden="true">{userInitial}</span>
-          <div class="side-user-text">
+          <span class="side-user-text">
             <strong>{auth.user.display_name || auth.user.name}</strong>
-            <span>{t('user.session')}</span>
-          </div>
-          <button
-            type="button"
-            class="btn-icon"
-            aria-label={t('system.logout')}
-            title={t('system.logout')}
-            disabled={logoutBusy}
-            onclick={() => void logout()}
-          >
-            <Icon name="logout" size={16} />
-          </button>
-        </div>
+            <span>{t('nav.settings')}</span>
+          </span>
+          <Icon name="settings" size={16} />
+        </button>
       </div>
     </aside>
 
@@ -337,16 +295,6 @@
             {#if lastUpdated}
               <span class="updated-text">{t('context.updated', { time: lastUpdated })}</span>
             {/if}
-            <button
-              type="button"
-              class="search-trigger"
-              aria-label={t('shell.searchAria')}
-              onclick={() => (paletteOpen = true)}
-            >
-              <Icon name="search" size={14} />
-              <span>{t('shell.searchPlaceholder')}</span>
-              <span class="kbd">⌘K</span>
-            </button>
             <button type="button" class="btn btn-primary btn-sm" onclick={() => (newTaskOpen = true)}>
               <Icon name="plus" size={14} />
               <span>{t('tasks.new')}</span>
@@ -359,14 +307,6 @@
           </a>
 
           <div class="topbar-right mobile-only">
-            <button
-              type="button"
-              class="btn-icon"
-              aria-label={t('shell.searchAria')}
-              onclick={() => (paletteOpen = true)}
-            >
-              <Icon name="search" size={18} />
-            </button>
             <button
               type="button"
               class="btn btn-primary btn-sm"
@@ -433,11 +373,5 @@
     {pushCount}
     onrefresh={refreshData}
     onlogout={logout}
-  />
-  <CommandPalette
-    open={paletteOpen}
-    onclose={() => (paletteOpen = false)}
-    onNewTask={() => (newTaskOpen = true)}
-    onOpenSettings={() => (settingsOpen = true)}
   />
 {/if}

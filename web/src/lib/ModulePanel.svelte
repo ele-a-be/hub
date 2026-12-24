@@ -255,6 +255,12 @@
       {#if moduleData?.status_generated_at}
         <span class="faint">{t('module.statusAt', { time: formatDateTime(moduleData.status_generated_at) })}</span>
       {/if}
+      {#each manifest?.links ?? [] as link}
+        <a href={link.url} target="_blank" rel="noreferrer" class="btn btn-secondary btn-sm">
+          {link.label}
+          <Icon name="external" size={13} />
+        </a>
+      {/each}
       <button
         type="button"
         class="btn btn-secondary btn-sm"
@@ -371,19 +377,6 @@
       {/if}
     {/each}
 
-    {#if (manifest.links ?? []).length > 0}
-      <div class="widget">
-        <div class="widget-body artifact-links">
-          {#each manifest.links ?? [] as link}
-            <a href={link.url} target="_blank" rel="noreferrer" class="btn btn-secondary btn-sm">
-              {link.label}
-              <Icon name="external" size={13} />
-            </a>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
     {#if (manifest.actions ?? []).length > 0}
       <div class="widget">
         <h3 class="widget-head">{t('module.actions')}</h3>
@@ -493,15 +486,13 @@
       </div>
     {/if}
 
-    <div class="widget">
-      <div class="widget-head" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-        <span>{t('module.jobs')}</span>
-        <span class="faint" style="font-weight:400;">{t('module.recent', { n: (moduleData?.jobs ?? []).length })}</span>
-      </div>
-      <div class="widget-body">
-        {#if (moduleData?.jobs ?? []).length === 0}
-          <p class="field-help">{t('module.noJobs')}</p>
-        {:else}
+    {#if (moduleData?.jobs ?? []).length > 0}
+      <details class="widget widget-fold">
+        <summary class="widget-head widget-fold-summary">
+          <span>{t('module.jobs')}</span>
+          <span class="surface-meta">{t('module.recent', { n: (moduleData?.jobs ?? []).length })}</span>
+        </summary>
+        <div class="widget-body">
           <div class="job-list">
             {#each moduleData?.jobs ?? [] as job (job.id)}
               <details class="job-item">
@@ -524,8 +515,8 @@
               </details>
             {/each}
           </div>
-        {/if}
-      </div>
-    </div>
+        </div>
+      </details>
+    {/if}
   {/if}
 </section>

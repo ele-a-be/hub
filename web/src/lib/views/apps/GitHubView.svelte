@@ -131,34 +131,30 @@
       <div class="skeleton skeleton-block"></div>
     </div>
   </div>
-{:else if status && !status.configured}
-  <section class="surface" aria-labelledby="github-setup-title">
+{:else if status}
+  <section class="surface" aria-labelledby="github-title">
     <div class="surface-header">
       <div class="surface-heading">
-        <h2 id="github-setup-title" class="surface-title">{t('github.title')}</h2>
+        <h2 id="github-title" class="surface-title">{t('github.title')}</h2>
         <p class="surface-desc">{t('github.hint')}</p>
       </div>
-      <span class="badge">{t('github.notConfigured')}</span>
-    </div>
-    <div class="surface-body">
-      <p class="summary-text">{t('github.setupDesc')}</p>
-      <button type="button" class="btn btn-primary top-gap" onclick={createApp} disabled={busy}>
-        <Icon name="terminal" size={15} />
-        {busy ? t('github.opening') : t('github.createApp')}
-      </button>
-      <p class="mono-path" style="margin-top:14px;">{t('github.webhook')}: {status.webhook_url}</p>
-    </div>
-  </section>
-{:else if status}
-  <div class="info-grid">
-    <section class="surface" aria-labelledby="github-app-title">
-      <div class="surface-header">
-        <div class="surface-heading">
-          <h2 id="github-app-title" class="surface-title">{t('github.title')}</h2>
-          <p class="surface-desc">{t('github.hint')}</p>
-        </div>
+      {#if status.configured}
         <span class="badge badge-ok"><span class="dot ok"></span>{status.slug || t('github.configured')}</span>
+      {:else}
+        <span class="badge">{t('github.notConfigured')}</span>
+      {/if}
+    </div>
+
+    {#if !status.configured}
+      <div class="surface-body">
+        <p class="summary-text">{t('github.setupDesc')}</p>
+        <button type="button" class="btn btn-primary top-gap" onclick={createApp} disabled={busy}>
+          <Icon name="terminal" size={15} />
+          {busy ? t('github.opening') : t('github.createApp')}
+        </button>
+        <p class="mono-path" style="margin-top:14px;">{t('github.webhook')}: {status.webhook_url}</p>
       </div>
+    {:else}
       <div class="surface-body stack">
         <div>
           <p class="section-title">{status.name}</p>
@@ -182,11 +178,9 @@
         </div>
         <p class="mono-path">{t('github.webhook')}: {status.webhook_url}</p>
       </div>
-    </section>
 
-    <section class="surface" aria-labelledby="github-events-title">
-      <div class="surface-header">
-        <h2 id="github-events-title" class="surface-title">{t('github.events')}</h2>
+      <div class="surface-subhead">
+        <h3 class="section-title">{t('github.events')}</h3>
         <span class="surface-meta">{t('github.eventsCount', { n: events.length })}</span>
       </div>
       {#if events.length === 0}
@@ -209,6 +203,6 @@
           {/each}
         </div>
       {/if}
-    </section>
-  </div>
+    {/if}
+  </section>
 {/if}

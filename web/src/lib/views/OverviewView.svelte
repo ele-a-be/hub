@@ -55,6 +55,7 @@
   });
 
   let servicesUp = $derived((overview?.services ?? []).filter((service) => service.active).length);
+  let servicesDown = $derived((overview?.services ?? []).filter((service) => !service.active).length);
   let servicesTotal = $derived(overview?.services.length ?? 0);
 
   async function loadTasks() {
@@ -95,9 +96,13 @@
 <div class="page-head">
   <div>
     <div class="header-meta">
-      <span class="badge badge-ok"><span class="dot ok"></span>{t('status.allNominal')}</span>
-      <span class="badge">{t('status.tailscale')}</span>
-      {#if overview}<span class="badge badge-mono">v{overview.meta.version}</span>{/if}
+      {#if overview}
+        <span class={`badge ${servicesDown > 0 ? 'badge-warn' : 'badge-ok'}`}>
+          <span class={`dot ${servicesDown > 0 ? 'warn' : 'ok'}`}></span>
+          {servicesDown > 0 ? t('status.degraded', { n: servicesDown }) : t('status.allNominal')}
+        </span>
+        <span class="badge badge-mono">v{overview.meta.version}</span>
+      {/if}
     </div>
     <h1 class="page-title">{t('overview.title')}</h1>
     <p class="page-sub">{t('overview.subtitle')}</p>
@@ -122,10 +127,10 @@
     </div>
   {/if}
 
-  <section class="surface" aria-labelledby="overview-system">
+  <section class="surface" aria-labelledby="overview-status">
     <div class="surface-header">
       <div class="surface-heading">
-        <h2 id="overview-system" class="surface-title">{t('overview.systemStatus')}</h2>
+        <h2 id="overview-status" class="surface-title">{t('overview.systemStatus')}</h2>
         <p class="surface-desc">{t('overview.host')}: {overview?.host.hostname ?? 'vps1'}</p>
       </div>
       <span class="badge badge-mono">{t('overview.vcpu', { n: 2 })} · {t('status.tailscale')}</span>
@@ -188,12 +193,10 @@
         <p>{overviewError || t('status.connecting')}</p>
       </div>
     {/if}
-  </section>
 
-  <section class="surface" aria-labelledby="overview-usage">
-    <div class="surface-header">
+    <div class="surface-subhead">
       <div class="surface-heading">
-        <h2 id="overview-usage" class="surface-title">{t('overview.usage')}</h2>
+        <h3 class="section-title">{t('overview.usage')}</h3>
         <p class="surface-desc">{t('overview.usageHint')}</p>
       </div>
       {#if usage}
@@ -279,34 +282,5 @@
         {/each}
       </div>
     {/if}
-  </section>
-
-  <section class="surface" aria-labelledby="overview-explore">
-    <div class="surface-header">
-      <h2 id="overview-explore" class="surface-title">{t('overview.explore')}</h2>
-    </div>
-    <div class="explore-grid">
-      <a class="explore-link" href="/apps">
-        <span class="explore-icon"><Icon name="apps" size={15} /></span>
-        <span>
-          <strong>{t('apps.title')}</strong>
-          <span>{t('overview.exploreApps')}</span>
-        </span>
-      </a>
-      <a class="explore-link" href="/apps/gaming">
-        <span class="explore-icon"><Icon name="gamepad" size={15} /></span>
-        <span>
-          <strong>{t('gaming.title')}</strong>
-          <span>{t('overview.exploreGaming')}</span>
-        </span>
-      </a>
-      <a class="explore-link" href="/knowledge">
-        <span class="explore-icon"><Icon name="knowledge" size={15} /></span>
-        <span>
-          <strong>{t('nav.knowledge')}</strong>
-          <span>{t('overview.exploreKnowledge')}</span>
-        </span>
-      </a>
-    </div>
   </section>
 </div>
