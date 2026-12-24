@@ -1,6 +1,9 @@
 <script lang="ts">
   import { marked } from 'marked';
   import DOMPurify from 'dompurify';
+  import Icon from './Icon.svelte';
+  import { t } from './settings.svelte';
+  import { formatDateTime } from './format';
 
   type ModuleItem = { label: string; path: string; format?: string };
   type ModuleColumn = { label: string; path: string; format?: string };
@@ -106,7 +109,7 @@
     if (value === null || value === undefined) return '—';
     switch (format) {
       case 'bool':
-        return value ? 'yes' : 'no';
+        return value ? t('module.yes') : t('module.no');
       case 'join':
         if (Array.isArray(value)) return value.length ? value.join(', ') : '—';
         return String(value);
@@ -117,14 +120,21 @@
         }
         return String(value);
       case 'pids':
-        if (Array.isArray(value)) return value.length ? `PID ${value.join(', ')}` : 'not running';
+        if (Array.isArray(value)) return value.length ? `PID ${value.join(', ')}` : t('module.notRunning');
         return String(value);
       case 'empty_ok':
-        if (Array.isArray(value)) return value.length ? `ALERT: ${value.join(', ')}` : 'clean';
-        return value ? `ALERT: ${value}` : 'clean';
+        if (Array.isArray(value)) {
+          return value.length ? t('module.alert', { value: value.join(', ') }) : t('module.clean');
+        }
+        return value ? t('module.alert', { value: String(value) }) : t('module.clean');
       case 'clients':
         if (Array.isArray(value)) {
-          return value.map((item) => `${item.label ?? item.name ?? item.key}${item.version ? ' ' + item.version : ''}${item.installed === false ? ' (missing)' : ''}`).join(' · ');
+          return value
+            .map(
+              (item) =>
+                `${item.label ?? item.name ?? item.key}${item.version ? ' ' + item.version : ''}${item.installed === false ? ` ${t('module.missing')}` : ''}`
+            )
+            .join(' · ');
         }
         return String(value);
       case 'percent':
@@ -144,9 +154,11 @@
   }
 
   function valueTone(value: any, format = 'text') {
-    if (format === 'bool') return value ? 'text-emerald-300' : 'text-zinc-400';
-    if (format === 'empty_ok') return Array.isArray(value) ? (value.length ? 'text-rose-300' : 'text-emerald-300') : value ? 'text-rose-300' : 'text-emerald-300';
-    return 'text-zinc-100';
+    if (format === 'bool') return value ? 'text-ok' : '';
+    if (format === 'empty_ok') {
+      return Array.isArray(value) ? (value.length ? 'text-danger' : 'text-ok') : value ? 'text-danger' : 'text-ok';
+    }
+    return '';
   }
 
   function rowsFor(widget: ModuleWidget): any[] {
@@ -196,10 +208,10 @@
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error((body as { error?: string }).error || `HTTP ${response.status}`);
-      actionNotice = `Started: ${action.label}`;
+      actionNotice = t('module.started', { label: action.label });
       await onRefresh(false);
     } catch (err) {
-      actionError = err instanceof Error ? err.message : 'Action failed';
+      actionError = err instanceof Error ? err.message : t('module.failed');
     } finally {
       actionBusy = '';
     }
@@ -213,13 +225,6 @@
     void executeAction(action);
   }
 
-  function formatTime(iso?: string) {
-    if (!iso) return '—';
-    const date = new Date(iso);
-    if (Number.isNaN(date.getTime())) return iso;
-    return date.toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
-  }
-
   function elapsed(job: ModuleJob) {
     const start = new Date(job.started_at).getTime();
     const end = job.finished_at ? new Date(job.finished_at).getTime() : Date.now();
@@ -230,235 +235,297 @@
   }
 
   function jobTone(status: string) {
-    if (status === 'succeeded') return 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300';
-    if (status === 'failed') return 'border-rose-400/25 bg-rose-400/10 text-rose-300';
-    if (status === 'running') return 'border-sky-400/25 bg-sky-400/10 text-sky-300';
-    return 'border-amber-300/20 bg-amber-300/10 text-amber-200';
+    if (status === 'succeeded') return 'badge-ok';
+    if (status === 'failed') return 'badge-danger';
+    if (status === 'running') return 'badge-info';
+    return 'badge-warn';
   }
 </script>
 
-<section class="rounded-2xl border border-white/8 bg-white/[0.03] p-5">
-  <div class="flex flex-wrap items-start justify-between gap-3">
-    <div>
-      <div class="flex flex-wrap items-center gap-2">
-        <h2 class="text-sm font-medium text-white">{manifest?.title || 'Project module'}</h2>
-        {#if moduleData?.worker_id}
-          <span class="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-zinc-400">worker: {moduleData.worker_id}</span>
-        {/if}
-        {#if moduleData?.status_generated_at}
-          <span class="text-[10px] text-zinc-600">status {formatTime(moduleData.status_generated_at)}</span>
-        {/if}
-      </div>
+<section class="surface" aria-labelledby="module-title">
+  <div class="surface-header">
+    <div class="surface-heading">
+      <h2 id="module-title" class="surface-title">{manifest?.title || t('module.title')}</h2>
       {#if manifest?.description}
-        <p class="mt-1 max-w-2xl text-xs leading-5 text-zinc-500">{manifest.description}</p>
+        <p class="surface-desc">{manifest.description}</p>
       {/if}
     </div>
-    <button
-      onclick={() => onRefresh(true)}
-      disabled={moduleLoading}
-      class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
-    >
-      {moduleLoading ? 'Refreshing…' : 'Refresh module'}
-    </button>
+    <div class="surface-meta">
+      {#if moduleData?.worker_id}<span class="badge badge-mono">{t('module.worker', { id: moduleData.worker_id })}</span>{/if}
+      {#if moduleData?.status_generated_at}
+        <span class="faint">{t('module.statusAt', { time: formatDateTime(moduleData.status_generated_at) })}</span>
+      {/if}
+      <button
+        type="button"
+        class="btn btn-secondary btn-sm"
+        onclick={() => onRefresh(true)}
+        disabled={moduleLoading}
+      >
+        <Icon name="refresh" size={13} />
+        {moduleLoading ? t('module.refreshing') : t('module.refresh')}
+      </button>
+    </div>
   </div>
 
   {#if moduleData?.manifest_error}
-    <div class="mt-4 rounded-xl border border-amber-300/20 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">Manifest: {moduleData.manifest_error}</div>
+    <div class="surface-body">
+      <div class="inline-alert warning">{t('module.manifestError', { error: moduleData.manifest_error })}</div>
+    </div>
   {/if}
   {#if moduleData?.status_error}
-    <div class="mt-3 rounded-xl border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-200">Status command: {moduleData.status_error}</div>
+    <div class="surface-body">
+      <div class="inline-alert error">{t('module.statusError', { error: moduleData.status_error })}</div>
+    </div>
   {/if}
 
   {#if moduleLoading && !moduleData}
-    <div class="mt-5 h-32 animate-pulse rounded-xl bg-white/5"></div>
+    <div class="surface-body stack-sm" aria-hidden="true">
+      <div class="skeleton skeleton-row"></div>
+      <div class="skeleton skeleton-row"></div>
+    </div>
   {:else if !manifest}
-    <div class="mt-4 rounded-xl border border-dashed border-white/10 bg-black/10 px-4 py-6 text-center">
-      <p class="text-xs font-medium text-zinc-300">No project module declared.</p>
-      <p class="mt-1 text-[11px] leading-5 text-zinc-500">Add <code class="text-zinc-400">.ele-a-be/panel.json</code> to the repository to expose status widgets and actions here. The generic task cockpit above remains fully available.</p>
+    <div class="empty-state">
+      <span class="empty-icon"><Icon name="layers" size={17} /></span>
+      <strong>{t('module.emptyTitle')}</strong>
+      <p>{t('module.emptyHint')}</p>
     </div>
   {:else}
-    <div class="mt-5 space-y-4">
-      {#each manifest.widgets ?? [] as widget}
-        {#if widget.type === 'cards'}
-          <article class="rounded-xl border border-white/6 bg-black/20 p-4">
-            {#if widget.title}<h3 class="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">{widget.title}</h3>{/if}
-            <dl class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+    {#each manifest.widgets ?? [] as widget}
+      {#if widget.type === 'cards'}
+        <div class="widget">
+          {#if widget.title}<h3 class="widget-head">{widget.title}</h3>{/if}
+          <div class="widget-body">
+            <dl class="kv-grid">
               {#each widget.items ?? [] as item}
-                {@const value = getPath(statusData, item.path)}
-                <div class="rounded-lg bg-white/[0.03] px-3 py-2">
-                  <dt class="text-[10px] uppercase tracking-[0.12em] text-zinc-500">{item.label}</dt>
-                  <dd class={`mt-1 break-words text-xs font-medium ${valueTone(value, item.format)}`}>{formatValue(value, item.format)}</dd>
+                <div class="kv-cell">
+                  <dt>{item.label}</dt>
+                  <dd class={valueTone(getPath(statusData, item.path), item.format)}>
+                    {formatValue(getPath(statusData, item.path), item.format)}
+                  </dd>
                 </div>
               {/each}
             </dl>
-          </article>
-        {:else if widget.type === 'metrics'}
-          <article class="rounded-xl border border-white/6 bg-black/20 p-4">
-            {#if widget.title}<h3 class="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">{widget.title}</h3>{/if}
-            <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          </div>
+        </div>
+      {:else if widget.type === 'metrics'}
+        <div class="widget">
+          {#if widget.title}<h3 class="widget-head">{widget.title}</h3>{/if}
+          <div class="widget-body">
+            <dl class="metric-grid">
               {#each widget.items ?? [] as item}
-                {@const value = getPath(statusData, item.path)}
-                <div class="rounded-lg bg-white/[0.03] px-3 py-2">
-                  <p class="text-[10px] text-zinc-500">{item.label}</p>
-                  <p class={`mt-1 text-sm font-semibold ${valueTone(value, item.format)}`}>{formatValue(value, item.format)}</p>
+                <div class="metric">
+                  <dt>{item.label}</dt>
+                  <dd class={valueTone(getPath(statusData, item.path), item.format)}>
+                    {formatValue(getPath(statusData, item.path), item.format)}
+                  </dd>
                 </div>
               {/each}
-            </div>
-          </article>
-        {:else if widget.type === 'table'}
-          <article class="rounded-xl border border-white/6 bg-black/20 p-4">
-            {#if widget.title}<h3 class="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">{widget.title}</h3>{/if}
-            <div class="mt-3 overflow-x-auto">
-              <table class="w-full min-w-[520px] text-left text-[11px]">
-                <thead class="text-zinc-500">
+            </dl>
+          </div>
+        </div>
+      {:else if widget.type === 'table'}
+        <div class="widget">
+          {#if widget.title}<h3 class="widget-head">{widget.title}</h3>{/if}
+          <div class="widget-body">
+            <div class="data-table-wrap">
+              <table class="data-table">
+                <thead>
                   <tr>
                     {#each widget.columns ?? [] as column}
-                      <th class="pb-2 pr-3 font-medium">{column.label}</th>
+                      <th>{column.label}</th>
                     {/each}
                   </tr>
                 </thead>
-                <tbody class="divide-y divide-white/5">
+                <tbody>
                   {#each rowsFor(widget) as row}
                     <tr>
                       {#each widget.columns ?? [] as column}
-                        {@const cell = getPath(row, column.path)}
-                        <td class="py-1.5 pr-3 text-zinc-300">{formatValue(cell, column.format)}</td>
+                        <td>{formatValue(getPath(row, column.path), column.format)}</td>
                       {/each}
                     </tr>
                   {/each}
                   {#if rowsFor(widget).length === 0}
-                    <tr><td colspan={widget.columns?.length ?? 1} class="py-3 text-zinc-500">No data yet.</td></tr>
+                    <tr><td colspan={widget.columns?.length ?? 1} class="muted">{t('module.noData')}</td></tr>
                   {/if}
                 </tbody>
               </table>
             </div>
-          </article>
-        {:else if widget.type === 'markdown'}
-          {@const html = markdownHtml(widget)}
-          {#if html}
-            <article class="rounded-xl border border-white/6 bg-black/20 p-4">
+          </div>
+        </div>
+      {:else if widget.type === 'markdown'}
+        {#if markdownHtml(widget)}
+          <div class="widget">
+            {#if widget.title && !widget.collapsible}<h3 class="widget-head">{widget.title}</h3>{/if}
+            <div class="widget-body">
               {#if widget.collapsible}
                 <details>
-                  <summary class="cursor-pointer text-xs font-semibold uppercase tracking-[0.14em] text-zinc-400">{widget.title || 'Report'}</summary>
-                  <div class="markdown mt-3 max-h-96 overflow-y-auto text-xs">{@html html}</div>
+                  <summary class="btn-link">{widget.title || t('module.report')}</summary>
+                  <div class="markdown top-gap">{@html markdownHtml(widget)}</div>
                 </details>
               {:else}
-                {#if widget.title}<h3 class="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">{widget.title}</h3>{/if}
-                <div class="markdown mt-3 text-xs">{@html html}</div>
+                <div class="markdown">{@html markdownHtml(widget)}</div>
               {/if}
-            </article>
-          {/if}
+            </div>
+          </div>
         {/if}
-      {/each}
+      {/if}
+    {/each}
 
-      {#if (manifest.links ?? []).length > 0}
-        <div class="flex flex-wrap gap-2">
+    {#if (manifest.links ?? []).length > 0}
+      <div class="widget">
+        <div class="widget-body artifact-links">
           {#each manifest.links ?? [] as link}
-            <a href={link.url} target="_blank" rel="noreferrer" class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/10">{link.label} ↗</a>
+            <a href={link.url} target="_blank" rel="noreferrer" class="btn btn-secondary btn-sm">
+              {link.label}
+              <Icon name="external" size={13} />
+            </a>
           {/each}
         </div>
-      {/if}
+      </div>
+    {/if}
 
-      {#if (manifest.actions ?? []).length > 0}
-        <article class="rounded-xl border border-white/6 bg-black/20 p-4">
-          <h3 class="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Actions</h3>
+    {#if (manifest.actions ?? []).length > 0}
+      <div class="widget">
+        <h3 class="widget-head">{t('module.actions')}</h3>
+        <div class="widget-body stack">
           {#if actionError}
-            <div class="mt-3 rounded-lg border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs text-rose-200">{actionError}</div>
+            <div class="inline-alert error" role="alert">
+              <Icon name="alert" size={14} />
+              <span>{actionError}</span>
+            </div>
           {/if}
           {#if actionNotice}
-            <div class="mt-3 rounded-lg border border-sky-400/20 bg-sky-400/10 px-3 py-2 text-xs text-sky-200">{actionNotice}</div>
+            <div class="inline-alert info" role="status">
+              <Icon name="check" size={14} />
+              <span>{actionNotice}</span>
+            </div>
           {/if}
-          <div class="mt-3 grid gap-3 md:grid-cols-2">
+          <div class="action-grid">
             {#each manifest.actions ?? [] as action}
-              <div class="rounded-xl border border-white/8 bg-white/[0.025] p-3">
-                <div class="flex items-start justify-between gap-2">
+              <div class="action-card">
+                <div class="action-card-head">
                   <div>
-                    <p class="text-xs font-medium text-zinc-100">{action.label}</p>
-                    {#if action.description}<p class="mt-1 text-[11px] leading-4 text-zinc-500">{action.description}</p>{/if}
+                    <strong>{action.label}</strong>
+                    {#if action.description}<p>{action.description}</p>{/if}
                   </div>
-                  {#if action.dangerous}
-                    <span class="shrink-0 rounded-full border border-amber-300/20 bg-amber-300/10 px-2 py-0.5 text-[10px] text-amber-200">confirm</span>
-                  {/if}
+                  {#if action.dangerous}<span class="badge badge-warn">{t('module.confirm')}</span>{/if}
                 </div>
                 {#if (action.params ?? []).length > 0}
-                  <div class="mt-3 grid grid-cols-2 gap-2">
+                  <div class="action-params">
                     {#each action.params ?? [] as param}
                       {#if param.type === 'boolean'}
-                        <label class="col-span-2 flex items-center gap-2 text-[11px] text-zinc-400">
-                          <input type="checkbox" checked={Boolean(paramValue(action, param))} onchange={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLInputElement).checked)} class="h-4 w-4 rounded border-white/20 bg-zinc-950" />
+                        <label class="checkbox-row span-2">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(paramValue(action, param))}
+                            onchange={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLInputElement).checked)}
+                          />
                           {param.label || param.name}
                         </label>
                       {:else if param.type === 'select'}
-                        <label class="text-[11px] text-zinc-400">
-                          {param.label || param.name}
-                          <select value={String(paramValue(action, param))} onchange={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLSelectElement).value)} class="mt-1 w-full rounded-lg border border-white/10 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100">
+                        <label class="field">
+                          <span class="label">{param.label || param.name}</span>
+                          <select
+                            class="select"
+                            value={String(paramValue(action, param))}
+                            onchange={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLSelectElement).value)}
+                          >
                             {#each param.options ?? [] as option}
                               <option value={option.value}>{option.label || option.value}</option>
                             {/each}
                           </select>
                         </label>
                       {:else if param.type === 'number'}
-                        <label class="text-[11px] text-zinc-400">
-                          {param.label || param.name}
-                          <input type="number" min={param.min} max={param.max} value={paramValue(action, param)} oninput={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLInputElement).value)} class="mt-1 w-full rounded-lg border border-white/10 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100" />
+                        <label class="field">
+                          <span class="label">{param.label || param.name}</span>
+                          <input
+                            type="number"
+                            class="input"
+                            min={param.min}
+                            max={param.max}
+                            value={paramValue(action, param)}
+                            oninput={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLInputElement).value)}
+                          />
                         </label>
                       {:else}
-                        <label class="col-span-2 text-[11px] text-zinc-400">
-                          {param.label || param.name}
-                          <input type="text" value={String(paramValue(action, param))} placeholder={param.placeholder || ''} oninput={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLInputElement).value)} class="mt-1 w-full rounded-lg border border-white/10 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100" />
+                        <label class="field span-2">
+                          <span class="label">{param.label || param.name}</span>
+                          <input
+                            type="text"
+                            class="input"
+                            value={String(paramValue(action, param))}
+                            placeholder={param.placeholder || ''}
+                            oninput={(event) => setParam(action.id, param.name, (event.currentTarget as HTMLInputElement).value)}
+                          />
                         </label>
                       {/if}
                     {/each}
                   </div>
                 {/if}
-                <div class="mt-3 flex flex-wrap gap-2">
+                <div class="action-foot">
                   {#if confirming === action.id}
-                    <button onclick={() => executeAction(action)} disabled={actionBusy === action.id} class="rounded-full bg-rose-400 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:bg-rose-300 disabled:opacity-50">
-                      {actionBusy === action.id ? 'Starting…' : `Confirm: ${action.label}`}
+                    <button
+                      type="button"
+                      class="btn btn-danger btn-sm"
+                      disabled={actionBusy === action.id}
+                      onclick={() => executeAction(action)}
+                    >
+                      {actionBusy === action.id ? t('module.starting') : t('module.actionConfirm', { label: action.label })}
                     </button>
-                    <button onclick={() => (confirming = '')} class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-zinc-300">Cancel</button>
+                    <button type="button" class="btn btn-ghost btn-sm" onclick={() => (confirming = '')}>
+                      {t('common.cancel')}
+                    </button>
                   {:else}
-                    <button onclick={() => requestAction(action)} disabled={actionBusy === action.id} class={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${action.dangerous ? 'border border-amber-300/25 bg-amber-300/10 text-amber-200 hover:bg-amber-300/15' : 'bg-white text-zinc-950 hover:bg-zinc-200'}`}>
-                      {actionBusy === action.id ? 'Starting…' : action.label}
+                    <button
+                      type="button"
+                      class={`btn btn-sm ${action.dangerous ? 'btn-warning' : 'btn-primary'}`}
+                      disabled={actionBusy === action.id}
+                      onclick={() => requestAction(action)}
+                    >
+                      {actionBusy === action.id ? t('module.starting') : action.label}
                     </button>
                   {/if}
                 </div>
               </div>
             {/each}
           </div>
-        </article>
-      {/if}
-
-      <article class="rounded-xl border border-white/6 bg-black/20 p-4">
-        <div class="flex items-center justify-between gap-2">
-          <h3 class="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">Module jobs</h3>
-          <span class="text-[10px] text-zinc-600">{(moduleData?.jobs ?? []).length} recent</span>
         </div>
+      </div>
+    {/if}
+
+    <div class="widget">
+      <div class="widget-head" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <span>{t('module.jobs')}</span>
+        <span class="faint" style="font-weight:400;">{t('module.recent', { n: (moduleData?.jobs ?? []).length })}</span>
+      </div>
+      <div class="widget-body">
         {#if (moduleData?.jobs ?? []).length === 0}
-          <p class="mt-2 text-[11px] text-zinc-500">No module actions run for this task yet.</p>
+          <p class="field-help">{t('module.noJobs')}</p>
         {:else}
-          <div class="mt-3 space-y-2">
+          <div class="job-list">
             {#each moduleData?.jobs ?? [] as job (job.id)}
-              <div class="rounded-lg border border-white/6 bg-black/20">
-                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                  <div class="min-w-0">
-                    <p class="truncate text-xs font-medium text-zinc-200">{job.label}</p>
-                    <p class="mt-0.5 text-[10px] text-zinc-500">{formatTime(job.created_at)} · {elapsed(job)}</p>
-                  </div>
-                  <span class={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${jobTone(job.status)}`}>{job.status}</span>
+              <details class="job-item">
+                <summary class="job-summary">
+                  <span>
+                    <strong>{job.label}</strong>
+                    <small>{formatDateTime(job.created_at)} · {elapsed(job)}</small>
+                  </span>
+                  <span class={`badge ${jobTone(job.status)}`}>{job.status}</span>
+                </summary>
+                <div style="padding-bottom: 12px;">
+                  {#if job.error}<p class="inline-alert error deploy-error">{job.error}</p>{/if}
+                  {#if job.output}
+                    <p class="side-kicker" style="margin: 8px 0 5px;">{t('module.output')}</p>
+                    <pre class="job-output">{job.output}</pre>
+                  {:else if !job.error}
+                    <p class="field-help">{t('module.noOutput')}</p>
+                  {/if}
                 </div>
-                {#if job.error || job.output}
-                  <details class="border-t border-white/8 px-3 py-2.5">
-                    <summary class="cursor-pointer text-[11px] text-zinc-400">Output</summary>
-                    {#if job.error}<p class="mt-2 text-[11px] text-rose-300">{job.error}</p>{/if}
-                    {#if job.output}<pre class="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/40 p-2.5 text-[10px] leading-4 text-zinc-300">{job.output}</pre>{/if}
-                  </details>
-                {/if}
-              </div>
+              </details>
             {/each}
           </div>
         {/if}
-      </article>
+      </div>
     </div>
   {/if}
 </section>

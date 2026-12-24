@@ -6,6 +6,16 @@ OpenCode Go usage, previews, agents and the knowledge base.
 
 ## Current slice (v0.19.0)
 
+- **Sober app shell UI**: the Svelte 5 frontend now runs inside a persistent
+  sidebar with a contextual topbar and client-side History API router (`/`,
+  `/tasks`, `/tasks/<id>`, `/apps`, `/apps/deployments`, `/apps/github`,
+  `/apps/gaming`, `/knowledge`). GitHub/Stripe-inspired lists and detail views
+  replace the stacked panels; Gaming and Deployments live under Apps, and
+  settings (language, density, motion, accent, notifications, passkeys and
+  sign-out) open in a side/bottom sheet. The old `/preview.html` gallery and
+  HUD fonts were removed. Self-hosted Inter + JetBrains Mono, six languages
+  (`en`, `es`, `fr`, `de`, `pt`, `it`), per-device preferences in `hub-ui-v1`,
+  keyboard command palette (`Cmd/Ctrl+K` or `/`), and 44 px touch targets.
 - **Task cockpit, bubbles and WebSocket**: every task now has its own URL
   `/tasks/<id>` and appears as a clickable chat-style bubble in the task list.
   The cockpit shows live status, conversation transcript, a follow-up message
